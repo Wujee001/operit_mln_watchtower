@@ -1,12 +1,12 @@
 <!--
   MLN 瞭望塔 · README
   只观测不执法的应用时长监视插件（Operit ToolPkg）。
-  作者：@Wujee001  创建日期：2026-12-13  版本：1.0.0  MIT License
+  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.1  MIT License
 -->
 
 # MLN 瞭望塔（mln_watchtower）
 
-Operit 插件。按前台事件记应用时间线，算滚动窗口与日累计，命中就报给家机（AI）；**锁不锁、锁多久由家机自己定，本插件不下手**。
+Operit 插件。按 dumpsys 事件流算滚动窗口与日累计，命中就报给家机（AI）；**锁不锁、锁多久由家机自己定，本插件不下手**。
 
 ## 规则口径
 
@@ -28,7 +28,7 @@ Operit 插件。按前台事件记应用时间线，算滚动窗口与日累计�
 manifest.json        插件清单
 main.js              注册前台钩子与面板
 packages/watch.js    6 个工具 + 钩子 + 编排
-packages/store.js    时间线与快照读写
+packages/store.js    当日快照读写（计数与队列）
 packages/usage.js    区间聚合、dumpsys 兜底
 packages/rules.js    口径与判定（纯函数）
 packages/report.js   文案与投递

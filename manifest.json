@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "toolpkg_id": "mln_watchtower",
-  "version": "1.0.0",
+  "version": "1.2.1",
   "api_version": "1.0.1",
   "author": ["@Wujee001"],
   "display_name": {
@@ -9,8 +9,8 @@
     "en": "MLN Watchtower"
   },
   "description": {
-    "zh": "只观测不执法：按前台事件记应用时间线，算 45 分钟 / 30 分钟窗口与当日累计，命中就报给家机。锁不锁、锁多久由家机自己决定，本插件不下手。",
-    "en": "Observation only: builds a foreground timeline from app events, computes rolling 45/30-minute windows and daily totals, reports hits to the agent. Locking is left entirely to the agent."
+    "zh": "只观测不执法：按 dumpsys 事件流算 45 / 30 分钟窗口与当日累计，命中且仍在用就报给家机。锁不锁、锁多久由家机自己决定，本插件不下手。",
+    "en": "Observation only: reads the dumpsys event stream, computes rolling 45/30-minute windows and daily totals, reports hits to the agent. Locking is left entirely to the agent."
   },
   "enabled_by_default": true,
   "main": "main.js",

@@ -342,7 +342,6 @@ function sharedLogger() {
 // ---------------------------------------------------------------------------
 
 exports.readTail = readTail;
-exports.offsetMs = offsetMs;
 exports.offsetAsync = offsetAsync;
 exports.debug = (message) => sharedLogger().debug(message);
 exports.info = (message) => sharedLogger().info(message);

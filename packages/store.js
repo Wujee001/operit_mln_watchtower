@@ -1,15 +1,13 @@
 // ============================================================================
 // 落盘模块
 //
-// 当日观测数据的唯一读写口：前台事件时间线与当日计数 / 待投递队列。
-// 文件放插件配置目录（ToolPkg.getConfigDir），按日期分文件，0 点自然滚动，不做跨日合并：
-//   state/timeline-2026-12-13.jsonl  前台切换 / 灭屏事件，只追加
-//   state/watch-2026-12-13.json      计数、上次提示时间、待投递队列，整文件覆盖
-// 只被 usage.js 与 watch.js 调用；写失败一律抛给上层，由 watch 决定降级（不吞）。
+// 当日计数与待投递队列的唯一读写口：state/watch-<日期>.json，按日期分文件，0 点自然滚动。
+// 前台事件不再另存一份时间线——dumpsys 事件流本身就是原始记录，抄一遍没人读。
+// 只被 watch.js 与 report.js 调用；写失败抛给上层，由 watch 决定降级。
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-13
-// 版本：      1.1.0
+// 版本：      1.2.0
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -19,9 +17,6 @@
 // ---------------------------------------------------------------------------
 // 常量
 // ---------------------------------------------------------------------------
-
-/** 时间线文件名前缀。 */
-const PREFIX_TIMELINE = 'timeline-';
 
 /** 当日快照文件名前缀。 */
 const PREFIX_SNAPSHOT = 'watch-';
@@ -60,7 +55,7 @@ function pad2(value) {
 /**
  * 由时间戳算出当日键，形如 2026-12-13。
  * 用「时间戳 + 偏移」后读 UTC 字段，绕开 QuickJS 本地时区不可靠的问题；偏移由调用方给
- * （usage.currentOffset 里已经走 date +%z 取过一次）。
+ * （logger.offsetAsync 已经取过一次并缓存）。
  * @param {number} [timestamp] - 毫秒时间戳，默认当前
  * @param {number} [offset] - 设备时区偏移（毫秒），省略按 0
  * @returns {string} 当日键
@@ -73,92 +68,13 @@ function dayKey(timestamp, offset) {
 }
 
 /**
- * 保证目录存在并返回完整路径；配置目录不可用返回空串。
- * @param {string} name - 文件名
- * @returns {string} 绝对路径
- */
-function filePath(name) {
-  const base = baseDir();
-  return base ? base + '/state/' + name : '';
-}
-
-/**
- * 时间线文件路径。
- * @param {string} key - 当日键
- * @returns {string} 绝对路径
- */
-function timelinePath(key) {
-  return filePath(PREFIX_TIMELINE + String(key || '') + '.jsonl');
-}
-
-/**
- * 快照文件路径。
+ * 快照文件绝对路径；配置目录不可用返回空串。
  * @param {string} key - 当日键
  * @returns {string} 绝对路径
  */
 function snapshotPath(key) {
-  return filePath(PREFIX_SNAPSHOT + String(key || '') + '.json');
-}
-
-// ---------------------------------------------------------------------------
-// 时间线
-// ---------------------------------------------------------------------------
-
-/**
- * 追加一条时间线记录（前台切换 / 灭屏 / 亮屏）。
- *
- * 记录形态 { kind, pkg, ts }；kind 取 enter / leave / screen_off / screen_on。
- * 只追加不重写，单日文件坏了也只坏当天，不影响历史。
- *
- * @param {object} record - 一条事件
- * @returns {Promise<void>}
- */
-async function appendTimeline(record) {
-  const item = record || {};
-  const ts = Number(item.ts) > 0 ? Number(item.ts) : Date.now();
-  const key = item.day ? String(item.day) : dayKey(ts, item.offset);
-  const path = timelinePath(key);
-  if (!path) {
-    throw new Error('配置目录不可用，时间线无法落盘');
-  }
-  const line = JSON.stringify({ kind: String(item.kind || ''), pkg: String(item.pkg || ''), ts: ts }) + '\n';
-  await Tools.Files.write(path, line, true);
-}
-
-/**
- * 读当日时间线，按时间升序返回；文件不存在返回空数组。
- * @param {string} key - 当日键
- * @returns {Promise<object[]>} 事件数组
- */
-async function readTimeline(key) {
-  const path = timelinePath(key);
-  if (!path) {
-    return [];
-  }
-  let text = '';
-  try {
-    text = String(await Tools.Files.read(path) || '');
-  } catch (error) {
-    return [];
-  }
-  const out = [];
-  const lines = text.split('\n');
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i].trim();
-    if (!line) {
-      continue;
-    }
-    try {
-      const item = JSON.parse(line);
-      if (item && Number(item.ts) > 0) {
-        out.push({ kind: String(item.kind || ''), pkg: String(item.pkg || ''), ts: Number(item.ts) });
-      }
-    } catch (error) {
-      // 坏行跳过，不让一行毁掉整天
-    }
-  }
-  out.sort(function (a, b) { return a.ts - b.ts; });
-  return out;
+  const base = baseDir();
+  return base ? base + '/state/' + PREFIX_SNAPSHOT + String(key || '') + '.json' : '';
 }
 
 // ---------------------------------------------------------------------------
@@ -168,7 +84,8 @@ async function readTimeline(key) {
 /**
  * 读当日快照：各应用的上次提示时间、提示次数、待投递队列。
  *
- * 形态：{ day, updatedAt, apps: { [pkg]: { lastHitTs, hitCount } }, pending: [ { pkg, kind, at } ] }
+ * 形态：{ day, offset, updatedAt, apps: { [pkg]: { lastHitTs, hitCount, lastKind } },
+ *        pending: [ { pkg, label, kind, windowMs, usedMs, limitMs, todayMs, at } ], hits: [ … ] }
  *
  * @param {string} key - 当日键
  * @returns {Promise<object>} 快照对象，文件缺失或坏掉返回 {}
@@ -188,7 +105,11 @@ async function readSnapshot(key) {
 }
 
 /**
- * 写当日快照（整文件覆盖，先写临时文件再替换，避免写一半断电留坏文件）。
+ * 写当日快照（整文件覆盖）。
+ *
+ * 先写 .tmp，再尝试用 move 顶掉正式文件；move 失败（部分宿主不允许覆盖）就直接写正式文件。
+ * 两条路都失败才抛，交给 watch 记 WARN。快照只有几 KB，直接覆盖的窗口损失可以接受。
+ *
  * @param {string} key - 当日键
  * @param {object} data - 快照对象
  * @returns {Promise<void>}
@@ -198,19 +119,29 @@ async function writeSnapshot(key, data) {
   if (!path) {
     throw new Error('配置目录不可用，快照无法落盘');
   }
-  const tmp = path + '.tmp';
   const text = JSON.stringify(data || {});
+  const tmp = path + '.tmp';
   await Tools.Files.write(tmp, text, false);
   try {
-    await Tools.Files.deleteFile(path, false);
+    await Tools.Files.move(tmp, path);
+    return;
   } catch (error) {
-    // 目标不存在时 deleteFile 可能报错，忽略
+    // 某些宿主 move 不覆盖已存在文件，退回直接写
   }
-  await Tools.Files.move(tmp, path);
+  try {
+    await Tools.Files.write(path, text, false);
+  } catch (error) {
+    throw new Error('快照写入失败：' + (error && error.message ? error.message : error));
+  }
+  try {
+    await Tools.Files.deleteFile(tmp, false);
+  } catch (error) {
+    // 残渣删不掉不影响正确性
+  }
 }
 
 /**
- * 清掉超过 KEEP_DAYS 天的快照与时间线。失败只返回 0，不抛。
+ * 清掉超过 KEEP_DAYS 天的快照。失败只返回 0，不抛。
  * @param {string} key - 今天的当日键，形如 2026-12-13
  * @returns {Promise<number>} 删掉的条目数
  */
@@ -218,7 +149,8 @@ async function pruneOld(key) {
   if (KEEP_DAYS <= 0) {
     return 0;
   }
-  const dir = baseDir() ? baseDir() + '/state' : '';
+  const base = baseDir();
+  const dir = base ? base + '/state' : '';
   if (!dir || typeof Tools.Files.list !== 'function') {
     return 0;
   }
@@ -234,7 +166,7 @@ async function pruneOld(key) {
   let removed = 0;
   for (let i = 0; i < names.length; i += 1) {
     const name = typeof names[i] === 'string' ? names[i] : String((names[i] && names[i].name) || '');
-    const hit = name.match(/^(?:timeline|watch)-(\d{4}-\d{2}-\d{2})/);
+    const hit = name.match(/^watch-(\d{4}-\d{2}-\d{2})\.json$/);
     if (!hit) {
       continue;
     }
@@ -258,10 +190,7 @@ async function pruneOld(key) {
 
 exports.baseDir = baseDir;
 exports.dayKey = dayKey;
-exports.appendTimeline = appendTimeline;
-exports.readTimeline = readTimeline;
+exports.snapshotPath = snapshotPath;
 exports.readSnapshot = readSnapshot;
 exports.writeSnapshot = writeSnapshot;
 exports.pruneOld = pruneOld;
-exports.timelinePath = timelinePath;
-exports.snapshotPath = snapshotPath;

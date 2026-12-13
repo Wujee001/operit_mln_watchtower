@@ -33,4 +33,16 @@
 - 显示名对照表（微信/豆包/抖音/DeepSeek/小红书/京东等），未收录的回落包名
 - 日聚合改为支持 `'*'`（全收），修掉「非默认 5 包拿不到今日时长」的缺陷
 
+## 1.2.1 — 2026-12-13
+
+全审后修补：不再乱响、不再留死码。
+
+- 新增「仍在用闸」：三条规则统一要求近 15 分钟用过 ≥3 分钟才提示，日上限类规则不再从达标响到当天结束
+- 落盘补 `label` 与 `recentMs`，`list_hits` 回给面板显示名
+- 前台钩子不再写时间线：dumpsys 事件流本身就是原始记录，自建一份只写不读
+- 删除时间线相关死码（`appendTimeline`/`readTimeline`/`timelinePath`）与多余导出（`usage.OPERIT_PKG`、`logger.offsetMs`）
+- 快照写盘改「先写 .tmp 再 move」，宿主不允许覆盖时退回直接写，不再 delete + move
+- 时区收口到 `logger.offsetAsync`，`usage.currentOffset` 只做委托，不再两条链路
+- `today_report` 队列遍历改 `forEach`（原按对象键遍历数组）
+- 文档同步：架构文档路径/版本/待办状态、函数清单调用关系
 

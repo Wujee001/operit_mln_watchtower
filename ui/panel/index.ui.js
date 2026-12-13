@@ -229,7 +229,7 @@ function Screen(ctx) {
           { key: 'hit_' + index, fillMaxWidth: true, paddingVertical: 4 },
           [
             UI.Row({ fillMaxWidth: true, verticalAlignment: 'centerVertically' }, [
-              UI.Text({ text: hit.pkg, fontSize: 13, weight: 1 }),
+              UI.Text({ text: hit.label || hit.pkg, fontSize: 13, weight: 1 }),
               UI.Text({
                 text: KIND_LABEL[hit.kind] || hit.kind,
                 fontSize: 11,

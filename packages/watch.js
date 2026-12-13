@@ -158,43 +158,15 @@ function markTick(now) {
 // ---------------------------------------------------------------------------
 
 /**
- * 宿主前台事件回调：只记事件，不判定。
+ * 宿主前台事件回调：只做触发，不落时间线。
  *
- * 每次应用切到前台追加一条 enter(pkg)；同时补一条上一条的 leave，保证区间闭合。
- * 灭屏/亮屏事件若宿主不提供，就靠 watch_tick 读 dumpsys power 近似，误差最多一个 tick。
+ * 前台切换的原始记录 dumpsys 事件流里本来就有（秒级、还带亮灭屏），自建一份时间线没人读、
+ * 白占地方，所以这里不写盘，只把「刚切回 Operit」当成一次 tick 的引子。
  *
- * @param {object} payload - 宿主传入 { event, eventPayload, pluginId }
- * @returns {Promise<void>}
- */
-/** 上一次记录的前台包名，用来补 leave。 */
-let lastForegroundPkg = '';
-
-/**
- * 宿主前台事件回调：记一条 enter（并补上一条 leave），再顺手跑一轮 tick。
- *
- * 灭屏/亮屏事件宿主不提供，靠 tick 读 dumpsys power 近似，误差最多一个周期。
- *
- * @param {object} payload - 宿主传入 { event, eventPayload, pluginId }
+ * @param {object} payload - 宿主传入 { event, eventPayload, pluginId }，本回调不依赖其中字段
  * @returns {Promise<void>}
  */
 async function onForeground(payload) {
-  const raw = payload || {};
-  const data = raw.eventPayload || raw.payload || raw;
-  const pkg = String((data && (data.packageName || data.pkg)) || '');
-  try {
-    const now = Date.now();
-    const offset = await usage.currentOffset();
-    const key = store.dayKey(now, offset);
-    if (lastForegroundPkg && lastForegroundPkg !== pkg) {
-      await store.appendTimeline({ kind: 'leave', pkg: lastForegroundPkg, ts: now, day: key });
-    }
-    if (pkg) {
-      await store.appendTimeline({ kind: 'enter', pkg: pkg, ts: now, day: key });
-      lastForegroundPkg = pkg;
-    }
-  } catch (error) {
-    logger.warn('前台钩子记时间线失败：' + (error && error.message ? error.message : error));
-  }
   try {
     await tick('foreground');
   } catch (error) {
@@ -209,8 +181,8 @@ async function onForeground(payload) {
 /**
  * 一轮巡检。
  *
- * 顺序固定：读时间线 → 拼区间 → 算窗口与日累计 → rules.verdict → rules.shouldRate
- * → report.buildMessage → report.deliver → 回写计数 → 记日志。
+ * 顺序固定：取事件流 → 拼区间 → 算窗口与日累计 → rules.verdict（含仍在用闸）→ rules.shouldRate
+ * → 入队 → report.buildMessage → report.deliver → 回写计数 → 记日志。
  * 任何一步取数失败只降级（少报），不许编造用量。
  *
  * @param {string} [reason] - 触发来源
@@ -268,6 +240,7 @@ async function tick(reason) {
       label: rules.labelOf(pkg),
       window45: usage.windowMs(pkg, 45 * 60 * 1000, now, intervals),
       window30: usage.windowMs(pkg, 30 * 60 * 1000, now, intervals),
+      window15: usage.windowMs(pkg, rules.ACTIVE_WINDOW_MS, now, intervals),
       todayMs: snap && snap.ok ? snap.ms : usage.todayMs(pkg, dayStart, now, intervals)
     };
   });
@@ -362,7 +335,7 @@ async function today_report(params) {
   Object.keys(daily).forEach(function (pkg) { if (daily[pkg] && daily[pkg].ok) { seen[pkg] = true; } });
   Object.keys(intervals).forEach(function (pkg) { seen[pkg] = true; });
   Object.keys(counted).forEach(function (pkg) { seen[pkg] = true; });
-  Object.keys(queue).forEach(function (i) { if (queue[i] && queue[i].pkg) { seen[queue[i].pkg] = true; } });
+  queue.forEach(function (item) { if (item && item.pkg) { seen[item.pkg] = true; } });
 
   const rows = [];
   Object.keys(seen).forEach(function (pkg) {
@@ -411,6 +384,7 @@ async function list_hits(params) {
     hits: hits.map(function (item) {
       return {
         pkg: item.pkg,
+        label: item.label || rules.labelOf(item.pkg),
         kind: item.kind,
         usedMin: Math.round(Number(item.usedMs || 0) / 60000),
         limitMin: Math.round(Number(item.limitMs || 0) / 60000),

@@ -497,7 +497,6 @@ async function usage_probe(params) {
 // 导出
 // ---------------------------------------------------------------------------
 
-exports.OPERIT_PKG = OPERIT_PKG;
 exports.DEFAULT_PKGS = DEFAULT_PKGS;
 exports.sampleFromDumpsys = sampleFromDumpsys;
 exports.recentEvents = recentEvents;

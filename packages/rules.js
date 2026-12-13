@@ -38,6 +38,14 @@ const OTHER_LIMIT_MS = 15 * 60 * 1000;
 const REPEAT_GAP_MS = 15 * 60 * 1000;
 // 频控：每日条数上限已于 2026-12-13 取消（Wujee001 定：不限量）。只留上面的冷却间隔，防同一轮连发。
 
+/** 「仍在用」闸：最近 15 分钟内该应用前台 ≥3 分钟才允许报。
+ *  没有这道闸，R2 的日累计只增不减，会每 15 分钟响到当天结束，人早就不用了也叫。
+ *  门槛取 3 分钟（2026-12-14 定）：窗长 15 分钟固定，停手约 12 分钟后窗内剩不到 3 分钟，自动静默；
+ *  重新用够 3 分钟才会再叫。
+ */
+const ACTIVE_WINDOW_MS = 15 * 60 * 1000;
+const ACTIVE_MIN_MS = 3 * 60 * 1000;
+
 /** 只窗口管、不进日总量：微信、豆包。 */
 const LOOSE_APPS = ['com.tencent.mm', 'com.larus.nova'];
 
@@ -121,8 +129,11 @@ function classify(pkg) {
  * 跑一遍三条线，返回本轮命中的列表。
  *
  * 入参 snapshot 由 watch 组装，至少含：
- *   apps: { [pkg]: { label, window45, window30, todayMs } }
- * 返回每条 { pkg, label, kind: 'R1'|'R2'|'R3', windowMs, limitMs, todayMs, now }。
+ *   apps: { [pkg]: { label, window45, window30, window15, todayMs } }
+ * 返回每条 { pkg, label, kind: 'R1'|'R2'|'R3', windowMs, limitMs, usedMs, todayMs, recentMs, now }。
+ *
+ * 三条线都先过「仍在用」闸：最近 15 分钟前台不足 3 分钟直接不报，
+ * 这样日累计类规则不会在人停手以后继续叫。
  *
  * @param {object} snapshot - 用量快照
  * @param {number} now - 当前时间戳
@@ -140,17 +151,21 @@ function verdict(snapshot, now) {
     }
     const w45 = Number(info.window45) || 0;
     const w30 = Number(info.window30) || 0;
+    const w15 = Number(info.window15) || 0;
     const today = Number(info.todayMs) || 0;
+    if (w15 < ACTIVE_MIN_MS) {
+      return;
+    }
     if (kind === 'loose' && w45 >= LOOSE_LIMIT_MS) {
-      hits.push({ pkg: pkg, label: info.label || pkg, kind: 'R1', windowMs: LOOSE_WINDOW_MS, usedMs: w45, limitMs: LOOSE_LIMIT_MS, todayMs: today, now: at });
+      hits.push({ pkg: pkg, label: info.label || pkg, kind: 'R1', windowMs: LOOSE_WINDOW_MS, usedMs: w45, limitMs: LOOSE_LIMIT_MS, todayMs: today, recentMs: w15, now: at });
       return;
     }
     if (kind === 'daily' && today >= DAILY_CAP_MS) {
-      hits.push({ pkg: pkg, label: info.label || pkg, kind: 'R2', windowMs: 0, usedMs: today, limitMs: DAILY_CAP_MS, todayMs: today, now: at });
+      hits.push({ pkg: pkg, label: info.label || pkg, kind: 'R2', windowMs: 0, usedMs: today, limitMs: DAILY_CAP_MS, todayMs: today, recentMs: w15, now: at });
       return;
     }
     if (kind === 'other' && w30 >= OTHER_LIMIT_MS) {
-      hits.push({ pkg: pkg, label: info.label || pkg, kind: 'R3', windowMs: OTHER_WINDOW_MS, usedMs: w30, limitMs: OTHER_LIMIT_MS, todayMs: today, now: at });
+      hits.push({ pkg: pkg, label: info.label || pkg, kind: 'R3', windowMs: OTHER_WINDOW_MS, usedMs: w30, limitMs: OTHER_LIMIT_MS, todayMs: today, recentMs: w15, now: at });
     }
   });
   return hits;
@@ -184,6 +199,8 @@ function shouldRate(record, now) {
 exports.LOOSE_APPS = LOOSE_APPS;
 exports.DAILY_CAP_APPS = DAILY_CAP_APPS;
 exports.EXCLUDED_APPS = EXCLUDED_APPS;
+exports.ACTIVE_WINDOW_MS = ACTIVE_WINDOW_MS;
+exports.ACTIVE_MIN_MS = ACTIVE_MIN_MS;
 exports.classify = classify;
 exports.labelOf = labelOf;
 exports.verdict = verdict;
