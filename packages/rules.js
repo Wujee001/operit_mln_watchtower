@@ -2,11 +2,11 @@
 // 规则模块
 //
 // 纯逻辑：分类、三条判定线、频控。不碰文件、不发通知、不打日志，输入输出全是普通对象。
-// 由 watch.js 调用；改规则只改这里的常量，别把口径散到别处。
+// 由 watch.js 调用；usage.js 也用它的名单拼黑名单与默认名单。改口径只改这里的常量，别散到别处。
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-13
-// 版本：      1.2.2
+// 版本：      1.2.3
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -199,8 +199,9 @@ function shouldRate(record, now) {
 exports.LOOSE_APPS = LOOSE_APPS;
 exports.DAILY_CAP_APPS = DAILY_CAP_APPS;
 exports.EXCLUDED_APPS = EXCLUDED_APPS;
+exports.LOOSE_WINDOW_MS = LOOSE_WINDOW_MS;
+exports.OTHER_WINDOW_MS = OTHER_WINDOW_MS;
 exports.ACTIVE_WINDOW_MS = ACTIVE_WINDOW_MS;
-exports.ACTIVE_MIN_MS = ACTIVE_MIN_MS;
 exports.classify = classify;
 exports.labelOf = labelOf;
 exports.verdict = verdict;

@@ -1,10 +1,10 @@
 <!--
   架构说明文档
   记录已确认架构与每个模块的备注，供后续逐函数商谈对照。
-  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.2  MIT License
+  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.3  MIT License
 -->
 
-[项目] mln_watchtower    [形态] Operit ToolPkg 插件（.toolpkg，QuickJS）    [根目录] D:\desk_item\python_try\Operit_plugin\operit_mln_watchtower    [版本] 1.2.2    [环境] 无构建链；Operit 1.12.2 / API 1.0.1 / Shizuku 已授权
+[项目] mln_watchtower    [形态] Operit ToolPkg 插件（.toolpkg，QuickJS）    [根目录] D:\desk_item\python_try\Operit_plugin\operit_mln_watchtower    [版本] 1.2.3    [环境] 无构建链；Operit 1.12.2 / API 1.0.1 / Shizuku 已授权
 
 [定位] 只观测不执法。插件算时长、报事实；锁不锁、锁多久由家机（AI）调 discipline:lock_app 决定。
 
@@ -30,7 +30,7 @@ operit_mln_watchtower/
   依赖: schema_version=1；api_version 固定 1.0.1
   异常: api_version 不支持时整包拒绝加载
   日志: 无
-  状态: 已打包并在真机装载（2026-12-14）
+  状态: 盘上装载的是 1.2.1 包；1.2.3 改动尚未重新打包推送
 
 [模块] main.js
   职责: 注册前台事件钩子与面板入口
@@ -39,7 +39,7 @@ operit_mln_watchtower/
   依赖: watch.js、logger.js、ui/panel/index.ui.js
   异常: 两处各自 try/catch，失败只记日志，不抛到宿主
   日志: 注册成功/失败
-  状态: application_on_foreground 已挂上；亮灭屏从事件流的 SCREEN_* / KEYGUARD_* 取，不再单查 dumpsys power
+  状态: application_on_foreground 已挂上；窗口判定只看事件流的 SCREEN_* / KEYGUARD_*，dumpsys power 只在 usage_probe 里做交叉核对
 
 [模块] packages/watch.js
   职责: 子包入口，6 个工具（watch_tick / today_report / list_hits / take_pending / read_logs / usage_probe）+ 前台钩子 + 编排
@@ -56,14 +56,14 @@ operit_mln_watchtower/
   输出: 快照对象
   依赖: Tools.Files（write / read / move / deleteFile / list）
   异常: 读缺失返回空结构；写失败抛给 watch 降级
-  日志: 自身不打，由 watch 报
+  日志: 读快照、取配置目录失败记 debug；其余由 watch 报
 
 [模块] packages/usage.js
   职责: 用量计算
   输入: 事件数组、窗口长度、当前时间
   输出: 毫秒数 / 按包聚合的区间
   依赖: Tools.System.shell（dumpsys usagestats / dumpsys power）
-  异常: shell 失败返回 { ok:false }，调用方跳过该应用而非归零
+  异常: shell 失败返回 { ok:false }；日累计回落事件流算，事件流也失败才少报
   日志: 不写，由 watch 汇总
 
 [模块] packages/rules.js
@@ -88,7 +88,7 @@ operit_mln_watchtower/
   输出: UI 树
   依赖: ctx.UI / ctx.useState / ctx.callTool，工具名带 watchtower: 前缀
   异常: 取不到数据渲染空态
-  日志: 只记关键操作
+  日志: 不写日志
 
 [规则口径]（2026-12-13 由 Wujee001 定，改动须商谈）
   R1 微信 com.tencent.mm、豆包 com.larus.nova：不进日总量；45 分钟窗口内前台累计 ≥30 分钟 → 提示
@@ -108,7 +108,7 @@ mln_discipline 那份 36 项可锁白名单与本插件无关，两本账不混�
 [数据流]
 宿主前台事件 → watch.onForeground → 只触发 tick，不落盘（原始记录以 dumpsys 事件流为准）
 工作流 / 家机 / 钩子 → watch.tick（5 分钟降频闸）
-  → usage.recentEvents（dumpsys 事件流，tail 120 行）
+  → usage.recentEvents（dumpsys 事件流，90 分钟小时桶 + 2000 行兜底）
   → usage.sampleFromDumpsys('*')（日聚合段全收）
   → usage.buildIntervals → windowMs / todayMs
   → rules.verdict → rules.shouldRate（同应用 15 分钟冷却）
@@ -127,7 +127,7 @@ mln_discipline 那份 36 项可锁白名单与本插件无关，两本账不混�
 日聚合：dumpsys usagestats 的「In-memory daily stats」段，字段 package=… totalTimeUsed="H:MM:SS"
         与「健康使用手机」同源；5 个包约 8.5 KB；实测微信 2:21:51、抖音 3:00:34，与系统显示一致
 事件流：同份输出含 ACTIVITY_RESUMED / ACTIVITY_PAUSED / SCREEN_INTERACTIVE / SCREEN_NON_INTERACTIVE /
-        KEYGUARD_SHOWN / KEYGUARD_HIDDEN，秒级时间戳；tail 120 行约 23.5 KB
+        KEYGUARD_SHOWN / KEYGUARD_HIDDEN，秒级时间戳；按 90 分钟的小时桶取数，2000 行兜底，排掉 13 个黑名单包
 注意：全量 dumpsys usagestats 为 13,494 行 / 3.0 MB，必须设备侧 awk+grep+tail 掐窄再回传
 注意：存在 user=0 与 user=128 两份数据，只取 user=0；段名重复出现四块(daily/weekly/monthly/yearly)，
       日聚合只认第一个 In-memory daily 段（遇到 In-memory weekly 即退出）
@@ -147,7 +147,7 @@ mln_discipline 那份 36 项可锁白名单与本插件无关，两本账不混�
 1) 精度：窗口必须靠事件流，日聚合只给总数、给不了「什么时候」。日累计走日聚合（与系统一致），窗口走事件流
 2) 通道：插件大概率调不到 chat_with_agent，先用「通知 + 待投递队列」
 3) 待命盲区：微信挂前台但没在看，R5 只堵「灭屏 / 非前台」，堵不住这一层，留给家机判
-4) 事件流体积随切应用频率涨：tail 行数偏小会截掉窗口起点，偏大会拖慢 QuickJS；默认 120，真机再调
+4) 事件流体积随切应用频率涨：已改为小时桶取数（时间够、行数只兜底），不再用固定 120 行截断窗口
 5) dumpsys 段名/字段随 ROM 变化，换机要重跑 usage_probe
 
 [验收]
@@ -158,6 +158,6 @@ mln_discipline 那份 36 项可锁白名单与本插件无关，两本账不混�
 4) 快照文件损坏后，插件仍能起来并降级为「本轮不报」
 
 [待确认]
-1) 事件流 tail 行数 120 已在真机验证够盖 45 分钟窗口，频率高的日子要复看
+1) 事件流改按 90 分钟小时桶取 + tail 2000 兜底；桶的体积与行数够不够盖 45 分钟窗，需真机复看
 2) 硬排除清单已按真机核对（当日 ACTIVITY_RESUMED 计数：桌面 522、短信 74、手机管家 64、设置 62、电话 14、Shizuku 7）
 3) 保留天数取 7 天，若要长跑对比历史再调

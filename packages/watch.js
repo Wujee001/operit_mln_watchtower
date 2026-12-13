@@ -7,7 +7,7 @@
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-13
-// 版本：      1.2.2（2026-12-13 落全链路：6 个工具、降频闸、队列、面板数据口）
+// 版本：      1.2.3（2026-12-13 落全链路：6 个工具、降频闸、队列、面板数据口）
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -40,8 +40,8 @@
         {
             "name": "today_report",
             "description": {
-                "zh": "看今天的账：每个被统计应用的前台总时长、45 分钟与 30 分钟窗口内的用量、已提示次数、当前是否在名单上。只读，不改任何状态。",
-                "en": "Today's ledger: per-app foreground total, rolling 45/30-minute usage, hit counts, and current registration state. Read-only."
+                "zh": "看今天的账：每个被统计应用的前台总时长、45 分钟与 30 分钟窗口内的用量、待投递条数。只读，不改任何状态。",
+                "en": "Today's ledger: per-app foreground total, rolling 45/30-minute usage, and pending count. Read-only."
             },
             "parameters": []
         },
@@ -92,7 +92,7 @@
             "parameters": [
                 {
                     "name": "minutes",
-                    "description": { "zh": "事件流回看多少分钟，默认 60", "en": "How many minutes of events to look back, default 60." },
+                    "description": { "zh": "事件流回看多少分钟，默认 90", "en": "How many minutes of events to look back, default 90." },
                     "type": "string",
                     "required": false
                 }
@@ -128,6 +128,9 @@ let prunedDay = '';
 
 /** 待投递队列上限；超出丢最老的，防止没人取时无限膨胀。 */
 const PENDING_CAP = 100;
+
+/** 命中记录上限；超出留最近的，避免快照无限长。 */
+const HITS_CAP = 200;
 
 /**
  * 这轮该不该跑。
@@ -215,7 +218,7 @@ async function tick(reason) {
     }
   }
 
-  const events = await usage.recentEvents(60);
+  const events = await usage.recentEvents();
   if (!events.ok) {
     logger.warn('tick 降级：事件流取数失败 —— ' + events.error);
   }
@@ -238,8 +241,8 @@ async function tick(reason) {
     const snap = daily[pkg];
     apps[pkg] = {
       label: rules.labelOf(pkg),
-      window45: usage.windowMs(pkg, 45 * 60 * 1000, now, intervals),
-      window30: usage.windowMs(pkg, 30 * 60 * 1000, now, intervals),
+      window45: usage.windowMs(pkg, rules.LOOSE_WINDOW_MS, now, intervals),
+      window30: usage.windowMs(pkg, rules.OTHER_WINDOW_MS, now, intervals),
       window15: usage.windowMs(pkg, rules.ACTIVE_WINDOW_MS, now, intervals),
       todayMs: snap && snap.ok ? snap.ms : usage.todayMs(pkg, dayStart, now, intervals)
     };
@@ -279,8 +282,8 @@ async function tick(reason) {
     }
     logger.info('命中 ' + hit.kind + ' ' + hit.pkg + ' 用量 ' + Math.round(hit.usedMs / 60000) + ' 分钟');
   }
-  if (snapshot.hits.length > 200) {
-    snapshot.hits = snapshot.hits.slice(-200);
+  if (snapshot.hits.length > HITS_CAP) {
+    snapshot.hits = snapshot.hits.slice(-HITS_CAP);
   }
   // 队列留上限：真机上没人取的时候，它只涨不降，不能无限占地方
   if (snapshot.pending.length > PENDING_CAP) {
@@ -325,7 +328,7 @@ async function today_report(params) {
   const offset = await usage.currentOffset();
   const key = store.dayKey(now, offset);
   const daily = await usage.sampleFromDumpsys('*');
-  const events = await usage.recentEvents(60);
+  const events = await usage.recentEvents();
   const intervals = usage.buildIntervals(events.events, now);
   const snapshot = await store.readSnapshot(key);
   const counted = snapshot.apps && typeof snapshot.apps === 'object' ? snapshot.apps : {};
@@ -348,8 +351,8 @@ async function today_report(params) {
       pkg: pkg,
       label: rules.labelOf(pkg),
       todayMin: snap && snap.ok ? Math.round(snap.ms / 60000) : Math.round(usage.todayMs(pkg, dayStart, now, intervals) / 60000),
-      window45Min: Math.round(usage.windowMs(pkg, 45 * 60 * 1000, now, intervals) / 60000),
-      window30Min: Math.round(usage.windowMs(pkg, 30 * 60 * 1000, now, intervals) / 60000)
+      window45Min: Math.round(usage.windowMs(pkg, rules.LOOSE_WINDOW_MS, now, intervals) / 60000),
+      window30Min: Math.round(usage.windowMs(pkg, rules.OTHER_WINDOW_MS, now, intervals) / 60000)
     });
   });
   rows.sort(function (a, b) { return b.todayMin - a.todayMin; });
@@ -447,12 +450,12 @@ async function take_pending(params) {
  *
  * 只读，不写盘、不投递；把权限、日聚合、事件流、亮灭屏一次打出来，供真机验取数路子。
  *
- * @param {object} params - { minutes }，省略按 60 分钟
+ * @param {object} params - { minutes }，省略按 90 分钟
  * @returns {Promise<object>} usage.usage_probe 的返回
  */
 async function usage_probe(params) {
   const opts = params || {};
-  const minutes = Number(opts.minutes) > 0 ? Number(opts.minutes) : 60;
+  const minutes = Number(opts.minutes) > 0 ? Number(opts.minutes) : 90;
   return usage.usage_probe({ minutes: minutes });
 }
 
@@ -461,6 +464,7 @@ async function usage_probe(params) {
 // ---------------------------------------------------------------------------
 
 exports.onForeground = onForeground;
+// 以下两个导出只给回归脚本用，生产链路不调用
 exports.shouldSkipTick = shouldSkipTick;
 exports.markTick = markTick;
 exports.tick = tick;

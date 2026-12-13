@@ -2,7 +2,8 @@
   函数清单（供逐函数逻辑商谈用）
   格式：文件 :: 函数(入参) -> 返回 —— 用处 | 调用者 | 被调用 | 状态
   状态取值：待定 / 已确认 / 已实现。每行一个函数，不得省略调用关系。
-  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.2  MIT License
+  只列主干与对外函数；pad2 / clockOf / minOf / sizeOf / unwrap 这类内部小工具不单列。
+  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.3  MIT License
 -->
 
 [main]
@@ -30,16 +31,17 @@ packages/store.js :: snapshotPath(key) -> string —— 拼快照绝对路径 | 
 
 [usage]
 packages/usage.js :: runShell(command) -> {ok, output, exitCode, error} —— 吞宿主异常，统一返回形态 | 调用者: 本模块内 | 被调用: Tools.System.shell | 已实现
-packages/usage.js :: currentOffset() -> number —— 时区偏移，委托 logger.offsetAsync（全插件唯一时区口） | 调用者: watch.tick、today_report、list_hits、report.takePending | 被调用: logger.offsetAsync | 已实现
-packages/usage.js :: todayText() -> string —— 设备当天日期串 | 调用者: recentEvents、usage_probe | 被调用: runShell | 已实现（模块内用，不导出）
+packages/usage.js :: currentOffset() -> number —— 时区偏移，委托 logger.offsetAsync（全插件唯一时区口） | 调用者: watch.tick、today_report、list_hits、watch.take_pending | 被调用: logger.offsetAsync | 已实现
+packages/usage.js :: todayText() -> string —— 设备当天日期串 | 调用者: usage_probe | 被调用: runShell | 已实现（模块内用，不导出）
 packages/usage.js :: localToEpoch(date, clock, offset) -> number —— 本地时间转 epoch | 调用者: parseEvents、watch.tick、today_report | 被调用: 无 | 已实现
 packages/usage.js :: msFromHms(text) -> number —— h:mm:ss 转毫秒 | 调用者: parseDaily | 被调用: 无 | 已实现
 packages/usage.js :: buildDailyCmd(pkgs) -> string —— 截第一个 daily 段，按包过滤或全收（'*'） | 调用者: sampleFromDumpsys | 被调用: 无 | 已实现
 packages/usage.js :: parseDaily(output, pkgs) -> {pkg: ms} —— 解析 totalTimeUsed | 调用者: sampleFromDumpsys | 被调用: msFromHms | 已实现
 packages/usage.js :: sampleFromDumpsys(pkgs) -> {pkg: {ok, ms, error}} —— 日聚合主源，与「健康使用手机」同源 | 调用者: watch.tick、today_report、usage_probe | 被调用: runShell、buildDailyCmd、parseDaily | 已实现
-packages/usage.js :: buildEventsCmd(today, tail) -> string —— 类型过滤 + 当天 + 尾部行 | 调用者: recentEvents | 被调用: 无 | 已实现
+packages/usage.js :: buildEventsCmd(hours, tail) -> string —— 类型过滤 + 排黑名单 + 小时桶 + 行数兜底 | 调用者: recentEvents | 被调用: 无 | 已实现
 packages/usage.js :: parseEvents(output, offset) -> object[] —— 解析事件行，排序成升序 | 调用者: recentEvents | 被调用: localToEpoch | 已实现
-packages/usage.js :: recentEvents(minutes, tail) -> {ok, events, bytes, error} —— 近端事件流 | 调用者: watch.tick、today_report、usage_probe | 被调用: todayText、currentOffset、buildEventsCmd、parseEvents | 已实现
+packages/usage.js :: recentEvents(minutes, tail) -> {ok, events, bytes, error} —— 近端事件流，默认回看 90 分钟 | 调用者: watch.tick、today_report、usage_probe | 被调用: hourKeys、currentOffset、buildEventsCmd、parseEvents | 已实现
+packages/usage.js :: hourKeys(now, minutes, offset) -> string[] —— 覆盖回看区间的「日期+小时」桶，跨 0 点也在内 | 调用者: recentEvents | 被调用: hourKeyOf | 已实现（模块内用）
 packages/usage.js :: screenAwake() -> boolean —— mWakefulness 判定 | 调用者: usage_probe（仅探针） | 被调用: runShell | 已实现（模块内用，不导出）
 packages/usage.js :: buildIntervals(events, now) -> {pkg: [{start, end}]} —— 事件拼区间（补 0 口径） | 调用者: watch.tick、today_report | 被调用: 无 | 已实现
 packages/usage.js :: windowMs(pkg, window, now, events|intervals) -> number —— 窗口内前台毫秒 | 调用者: watch.tick、today_report | 被调用: buildIntervals | 已实现
@@ -53,7 +55,7 @@ packages/rules.js :: verdict(snapshot, now) -> hit[] —— R1 45/30、R2 日 90
 packages/rules.js :: shouldRate(record, now) -> boolean —— 同应用 15 分钟冷却（日上限已取消） | 调用者: watch.tick | 被调用: 无 | 已实现
 
 [report]
-packages/report.js :: buildMessage(hit, snapshot) -> string —— 生成观测文案（带时区与门槛） | 调用者: watch.tick | 被调用: clockOf、minOf | 已实现
+packages/report.js :: buildMessage(hit, snapshot) -> string —— 生成观测文案（带时区与门槛） | 调用者: watch.tick、watch.take_pending | 被调用: clockOf、minOf | 已实现
 packages/report.js :: deliver(text) -> {ok, channel, error} —— 系统通知通道，失败只 WARN | 调用者: watch.tick | 被调用: Tools.System.sendNotification、logger | 已实现
 packages/report.js :: takePending(limit, offset) -> object[] —— 取走队列（取走即出队） | 调用者: watch.take_pending | 被调用: store.readSnapshot/writeSnapshot、dayKey | 已实现
 

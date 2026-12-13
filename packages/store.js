@@ -7,7 +7,7 @@
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-13
-// 版本：      1.2.2
+// 版本：      1.2.3
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -193,9 +193,7 @@ async function pruneOld(key) {
 // 导出
 // ---------------------------------------------------------------------------
 
-exports.baseDir = baseDir;
 exports.dayKey = dayKey;
-exports.snapshotPath = snapshotPath;
 exports.readSnapshot = readSnapshot;
 exports.writeSnapshot = writeSnapshot;
 exports.pruneOld = pruneOld;

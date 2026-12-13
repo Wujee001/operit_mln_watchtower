@@ -1,7 +1,7 @@
 <!--
   MLN 瞭望塔 · README
   只观测不执法的应用时长监视插件（Operit ToolPkg）。
-  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.2  MIT License
+  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.3  MIT License
 -->
 
 # MLN 瞭望塔（mln_watchtower）

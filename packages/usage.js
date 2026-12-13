@@ -3,12 +3,12 @@
 //
 // 两个取数口：日累计走 dumpsys usagestats 的 In-memory daily 段（与「健康使用手机」同源），
 // 滚动窗口走同一份输出里的 ACTIVITY_RESUMED / SCREEN_* 事件流（秒级时间戳）。
-// 全量 dumpsys 是 13k 行 / 3MB，必须在设备侧用 awk/grep/tail 掐到几十 KB 再回传。
+// 全量 dumpsys 是 13k 行 / 3MB，必须在设备侧用 awk/grep/tail 掐窄再回传（90 分钟桶 + 2000 行兜底，最坏约 260 KB）。
 // 只被 watch.js 调用；本模块不判定、不落盘。
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-13
-// 版本：      1.2.2（2026-12-13 落两个取数口、区间聚合、usage_probe；时区统一由 logger 提供）
+// 版本：      1.2.3（2026-12-13 落两个取数口、区间聚合、usage_probe；时区统一由 logger 提供）
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -27,7 +27,7 @@ const logger = require('./logger');
 /** Operit 本体包名（家机）。 */
 const OPERIT_PKG = 'com.ai.assistance.operit';
 
-/** 默认观测名单：R1 两个 + R2 两个 + 家机本体。 */
+/** 默认观测名单：R1 两个 + R2 两个 + 家机本体。只在省略名单或探针时用；tick 传 * 全收。 */
 const DEFAULT_PKGS = rules.LOOSE_APPS
   .concat(rules.DAILY_CAP_APPS)
   .concat([OPERIT_PKG]);
@@ -35,8 +35,16 @@ const DEFAULT_PKGS = rules.LOOSE_APPS
 /** 事件流只取这几类：前后台切换 + 亮灭屏 + 锁屏。 */
 const EVENT_TYPES = 'ACTIVITY_RESUMED|ACTIVITY_PAUSED|SCREEN_INTERACTIVE|SCREEN_NON_INTERACTIVE|KEYGUARD_SHOWN|KEYGUARD_HIDDEN';
 
-/** 事件尾部默认取多少行（实测 120 行 ≈ 23.5 KB）。 */
-const EVENT_TAIL = 120;
+/** 事件取数的时间跨度：最长窗口（45 分钟）的两倍，给区间跨沿与 tick 间隔留余量。 */
+const EVENT_LOOKBACK_MIN = 90;
+
+/** 行数兜底：时间桶已把范围压到 90 分钟，这个上限只防极端密集一次吐太多。 */
+const EVENT_LINE_CAP = 2000;
+
+/** 硬排除包的 grep -v 模式：从 rules 的名单拼出来，名单只维护一处。 */
+const EXCLUDED_PATTERN = rules.EXCLUDED_APPS
+  .map(function (item) { return String(item).replace(/\./g, '\\.'); })
+  .join('|');
 
 // ---------------------------------------------------------------------------
 // Shell 收口
@@ -199,7 +207,7 @@ function parseDaily(output, pkgs) {
 /**
  * 取指定包今天的累计前台毫秒，与「健康使用手机」同一数据源。
  *
- * 调用者: watch.tick（R2 日上限）、watch.today_report、usage_probe
+ * 调用者: watch.tick（传 *，全包收）、watch.today_report、usage_probe
  * 依赖: runShell + parseDaily
  * 失败表现: 整条命令失败 → 每个包返回 ok:false；命令成功但某包缺行 → 该包 ok:false。
  *
@@ -240,19 +248,74 @@ async function sampleFromDumpsys(pkgs) {
 // ---------------------------------------------------------------------------
 
 /**
- * 拼出事件流命令：按类型 + 今天 + 尾部 N 行。实测 120 行 ≈ 23.5 KB。
- * @param {string} today - 设备当天日期串，空则不加日期过滤
- * @param {number} [tail] - 尾部行数
+ * 两位补零。
+ * @param {number} value - 数字
+ * @returns {string} 两位字符串
+ */
+function pad2(value) {
+  const n = Number(value);
+  return n < 10 ? '0' + n : String(n);
+}
+
+/**
+ * 由时间戳与偏移算出「日期 + 小时」桶键，形如 2026-12-14 23。
+ * 事件行的时间是设备本地时间，所以必须带上设备日期，跨 0 点时靠它区分前一天。
+ * @param {number} ts - 毫秒时间戳
+ * @param {number} offset - 设备时区偏移（毫秒）
+ * @returns {string} 桶键
+ */
+function hourKeyOf(ts, offset) {
+  const d = new Date(Number(ts) + (Number(offset) || 0));
+  return d.getUTCFullYear() + '-' + pad2(d.getUTCMonth() + 1) + '-' + pad2(d.getUTCDate())
+    + ' ' + pad2(d.getUTCHours());
+}
+
+/**
+ * 列出覆盖 [now - minutes, now] 的小时桶。
+ * 每 15 分钟取一个样点、再按小时去重，保证首尾小时都在；90 分钟跨度最多 3 个桶。
+ * 样点数随跨度增长（一天最多 97 个），回看超过一天的部分不再补桶。
+ * @param {number} now - 当前时间戳
+ * @param {number} minutes - 回看分钟数
+ * @param {number} offset - 设备时区偏移（毫秒）
+ * @returns {string[]} 桶键数组
+ */
+function hourKeys(now, minutes, offset) {
+  const span = Number(minutes) > 0 ? Number(minutes) : EVENT_LOOKBACK_MIN;
+  const from = Number(now) - span * 60 * 1000;
+  const out = [];
+  const steps = Math.min(Math.floor(span / 15) + 1, 97);
+  for (let i = 0; i < steps; i += 1) {
+    const ts = from + i * 15 * 60 * 1000;
+    if (ts > Number(now)) {
+      break;
+    }
+    const key = hourKeyOf(ts, offset);
+    if (out.indexOf(key) < 0) {
+      out.push(key);
+    }
+  }
+  return out;
+}
+
+/**
+ * 拼出事件流命令：按类型过滤 → 排掉硬排除包 → 只留覆盖区间的那几个小时 → 行数兜底。
+ *
+ * 为什么按小时而不是按行数：行数上限在高频时段只够十几分钟，窗口会被系统性低算；
+ * 小时桶保证「时间够了」，行数上限只当保险，防止异常情况下一次吐几百 KB。
+ *
+ * @param {string[]} hours - hourKeys 产出的小时桶
+ * @param {number} [tail] - 行数兜底，默认 EVENT_LINE_CAP
  * @returns {string} 命令
  */
-function buildEventsCmd(today, tail) {
-  const n = Number(tail) > 0 ? Math.floor(Number(tail)) : EVENT_TAIL;
+function buildEventsCmd(hours, tail) {
+  const n = Number(tail) > 0 ? Math.floor(Number(tail)) : EVENT_LINE_CAP;
+  const wanted = Array.isArray(hours) && hours.length ? hours : [];
   let cmd = 'dumpsys usagestats'
     + ' | awk \'/^user=128/{exit} {print}\''
-    + ' | grep -E "type=(' + EVENT_TYPES + ')"';
-  const day = String(today || '').trim();
-  if (day) {
-    cmd += ' | grep "' + day + '"';
+    + ' | grep -E "type=(' + EVENT_TYPES + ')"'
+    + ' | grep -v -E "package=(' + EXCLUDED_PATTERN + ')"';
+  if (wanted.length) {
+    cmd += ' | grep -E "' + wanted.map(function (item) { return item + ':'; }).join('|') + '"';
   }
   return cmd + ' | tail -' + n;
 }
@@ -288,24 +351,25 @@ function parseEvents(output, offset) {
  * 取近 minutes 分钟内的事件流，供滚动窗口与区间聚合使用。
  *
  * 调用者: watch.tick、watch.today_report、usage_probe
- * 依赖: runShell + parseEvents + todayText
+ * 依赖: runShell + hourKeys + parseEvents
  * 失败表现: 命令失败返回 ok:false、events 空数组，由 watch 决定降级（不编造用量）。
- * 已知边界: 只取当天日期的事件，00:00 之后的头一个窗口看不到昨天尾巴，接受少算。
+ * 口径: 按小时桶取数（默认 90 分钟，覆盖 45 分钟窗的两倍），行数只做 2000 兜底；
+ *       小时桶天然跨 0 点，凌晨的窗口不再缺前一天尾巴。
  *
- * @param {number} [minutes] - 回看多少分钟，默认 60
- * @param {number} [tail] - 尾部行数，默认 EVENT_TAIL
+ * @param {number} [minutes] - 回看多少分钟，默认 EVENT_LOOKBACK_MIN
+ * @param {number} [tail] - 行数兜底，默认 EVENT_LINE_CAP
  * @returns {Promise<object>} { ok, events, bytes, error }
  */
 async function recentEvents(minutes, tail) {
-  const span = Number(minutes) > 0 ? Number(minutes) : 60;
-  const today = await todayText();
+  const span = Number(minutes) > 0 ? Number(minutes) : EVENT_LOOKBACK_MIN;
+  const now = Date.now();
   const offset = await currentOffset();
-  const result = await runShell(buildEventsCmd(today, tail));
+  const result = await runShell(buildEventsCmd(hourKeys(now, span, offset), tail));
   if (!result.ok) {
     return { ok: false, events: [], bytes: 0, error: result.error || '事件流命令失败' };
   }
   const all = parseEvents(result.output, offset);
-  const from = Date.now() - span * 60 * 1000;
+  const from = now - span * 60 * 1000;
   const kept = all.filter(function (item) { return item.ts >= from; });
   return { ok: true, events: kept, bytes: (result.output || '').length, error: '' };
 }
@@ -446,10 +510,10 @@ function todayMs(pkg, dayStart, now, events) {
  * 回报内容：
  *   1) 权限：appops get com.ai.assistance.operit GET_USAGE_STATS
  *   2) 日聚合：5 个包的 totalTimeUsed（与「健康使用手机」应一致）与回传字节数
- *   3) 事件流：今天的事件条数、首末时间、类型分布与回传字节数
+ *   3) 事件流：近 minutes 分钟内的条数、首末时间、类型分布与回传字节数
  *   4) 亮灭屏：mWakefulness 判定结果
  *
- * 调用者: AI（watchtower:usage_probe）、面板
+ * 调用者: AI（watchtower:usage_probe）；面板不经它
  * 依赖: sampleFromDumpsys / recentEvents / screenAwake / runShell
  *
  * @param {object} [params] - 预留，可传 { minutes }
@@ -472,7 +536,7 @@ async function usage_probe(params) {
     });
     report.daily = dailyText;
 
-    const events = await recentEvents(opts.minutes, EVENT_TAIL);
+    const events = await recentEvents(opts.minutes, EVENT_LINE_CAP);
     const counts = {};
     events.events.forEach(function (item) {
       counts[item.type] = (counts[item.type] || 0) + 1;
