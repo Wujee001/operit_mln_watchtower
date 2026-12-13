@@ -27,7 +27,7 @@ Operit 插件。按前台事件记应用时间线，算滚动窗口与日累计�
 ```
 manifest.json        插件清单
 main.js              注册前台钩子与面板
-packages/watch.js    4 个工具 + 钩子 + 编排
+packages/watch.js    6 个工具 + 钩子 + 编排
 packages/store.js    时间线与快照读写
 packages/usage.js    区间聚合、dumpsys 兜底
 packages/rules.js    口径与判定（纯函数）
@@ -45,4 +45,5 @@ docs/                架构 / 函数清单 / 状态
 
 ## 状态
 
-骨架阶段：所有函数均为占位（签名 + docstring + TODO），除 `logger.js` 为复用实现。
+已实现并可在真机装载：取数、区间、三条规则、冷却、落盘、通知、面板、六个 AI 工具。
+时区只走一处（`logger.offsetAsync`：Java 桥优先，失败回退 `date +%z`）。

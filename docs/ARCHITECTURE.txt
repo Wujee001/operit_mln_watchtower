@@ -13,7 +13,7 @@ operit_mln_watchtower/
 ├─ manifest.json              插件清单：id=mln_watchtower、main、子包入口
 ├─ main.js                    只做注册：前台钩子 + 面板入口
 ├─ packages/
-│  ├─ watch.js                子包入口：4 个工具 + 前台钩子 + 巡检编排
+│  ├─ watch.js                子包入口：6 个工具 + 前台钩子 + 巡检编排
 │  ├─ store.js                当日时间线与快照的读写口（原子写）
 │  ├─ usage.js                时间线 → 区间 → 窗口/日累计；dumpsys 兜底校正
 │  ├─ rules.js                纯逻辑：分类 + R1/R2/R3 + 频控
@@ -42,7 +42,7 @@ operit_mln_watchtower/
   待办: 钩子事件名待真机确认（application_on_foreground 之外是否有屏幕亮灭事件）
 
 [模块] packages/watch.js
-  职责: 子包入口，4 个工具（watch_tick / today_report / list_hits / read_logs）+ 前台钩子 + 编排
+  职责: 子包入口，6 个工具（watch_tick / today_report / list_hits / take_pending / read_logs / usage_probe）+ 前台钩子 + 编排
   输入: params 单对象参数
   输出: 普通对象，宿主转 tool result
   依赖: logger / store / usage / rules / report
@@ -96,13 +96,25 @@ operit_mln_watchtower/
   R3 其它应用：30 分钟窗口内前台累计 ≥15 分钟 → 提示
   R4 锁：插件永不自己锁，提示只报事实；锁由家机调 discipline:lock_app
   R5 计时口径：awake 且在前台才计入；灭屏、切走、挂待命都不算
-  频控：同一应用两次提示 ≥15 分钟，每日每应用 ≤6 条
+  频控：同一应用两次提示 ≥15 分钟；每日条数上限已废除（2026-12-13 定，不设总量限制）
+
+[名单口径]（2026-12-13 定，防误会）
+本插件没有白名单。名单只有两张：
+  1) 硬排除黑名单 EXCLUDED_APPS 共 13 项（Operit、桌面、SystemUI、设置、短信、电话、输入法、手机管家、Shizuku、两个 provider）
+  2) 四个特例：微信 / 豆包 走 R1 窗口；DeepSeek / 抖音 走 R2 日上限
+mln_discipline 那份 36 项可锁白名单与本插件无关，两本账不混用、不互相取数。
 
 [数据流]
-前台钩子(宿主) → watch.onForeground → usage.appendEvent → store.appendTimeline
-定时/家机 → watch.tick → store.readTimeline → usage.buildIntervals → usage.windowMs/todayMs
-  （数据缺块时 usage.sampleFromDumpsys 校正）→ rules.verdict → rules.shouldRate
-  → report.buildMessage → report.deliver（通知 + 待投递队列）→ 回写计数 → logger
+宿主前台事件 → watch.onForeground → store.appendTimeline（今日 timeline-<日期>.jsonl）
+工作流 / 家机 / 钩子 → watch.tick（5 分钟降频闸）
+  → usage.recentEvents（dumpsys 事件流，tail 120 行）
+  → usage.sampleFromDumpsys('*')（日聚合段全收）
+  → usage.buildIntervals → windowMs / todayMs
+  → rules.verdict → rules.shouldRate（同应用 15 分钟冷却）
+  → report.buildMessage → report.deliver（通知栏）
+  → store.writeSnapshot（hits / pending，队列上限 100）
+  → logger
+家机取队列 → watchtower:take_pending → report.takePending（取走即出队，文案现拼）
 
 [依赖]
 宿主能力：Tools.Files、Tools.System.shell、Tools.System.sendNotification
@@ -120,7 +132,8 @@ operit_mln_watchtower/
       日聚合只认第一个 In-memory daily 段（遇到 In-memory weekly 即退出）
 
 [配置]
-插件配置目录：timeline-<日期>.jsonl、watch.json、logs/mln_watchtower.log
+插件配置目录下：state/timeline-<日期>.jsonl、state/watch-<日期>.json、logs/mln_watchtower.log
+保留 7 天，换日后首轮 tick 清更早的文件
 无密钥、无远端、无账号
 
 [不做]
@@ -144,6 +157,6 @@ operit_mln_watchtower/
 4) 时间线文件损坏后，插件仍能起来并降级为「本轮不报」
 
 [待确认]
-1) 事件流 tail 行数（默认 120，够不够盖住 45 分钟窗口）
-2) 硬排除包名清单（需真机 list_installed_apps 核对）
-3) 时间线保留天数（草案默认只留当日 + 次日）
+1) 事件流 tail 行数 120 已在真机验证够盖 45 分钟窗口，频率高的日子要复看
+2) 硬排除清单已按真机核对（当日 ACTIVITY_RESUMED 计数：桌面 522、短信 74、手机管家 64、设置 62、电话 14、Shizuku 7）
+3) 保留天数取 7 天，若要长跑对比历史再调

@@ -20,3 +20,17 @@
 - 时区：Java 桥优先，失败回退 `date +%z`，结果缓存；`localToEpoch`/`parseEvents` 改为显式收 offset
 - 新增只读探针 `usage_probe`（usage.buildDailyCmd 之外的体检口），watch.js 暴露同名工具
 
+## 1.2.0 — 2026-12-13
+
+主链路接通，可装机。
+
+- `main.js` 真正注册：前台钩子 `application_on_foreground` + 面板模块 `mln_watchtower_panel`
+- `store` 落地：`state/timeline-<日>.jsonl` 追加、`state/watch-<日>.json` 原子写（临时文件 + 替换），7 天自动清理
+- `watch.tick` 全程：取数 → 区间 → 窗口 → 规则 → 冷却 → 入队 → 通知 → 回写；换日首轮顺手清旧文件
+- 降频闸：两次 tick 最短 5 分钟，`manual` 不受限
+- `report` 落地：命中文案带门槛与时区；`deliver` 走 `Tools.System.sendNotification`，失败只 WARN（队列不丢）
+- 三个只读工具真实现：`today_report`、`list_hits`、`read_logs`
+- 显示名对照表（微信/豆包/抖音/DeepSeek/小红书/京东等），未收录的回落包名
+- 日聚合改为支持 `'*'`（全收），修掉「非默认 5 包拿不到今日时长」的缺陷
+
+

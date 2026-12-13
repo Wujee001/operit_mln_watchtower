@@ -38,13 +38,38 @@ const PANEL_SCREEN = 'ui/panel/index.ui.js';
  * 两处各自 try/catch，一处失败不影响另一处，失败原因进日志。
  * 钩子只记事件、不做判定，判定留给 watch.tick。
  *
- * TODO: 占位待商谈 —— 钩子事件名是否只取 application_on_foreground，还是另有屏幕亮灭事件。
- *
  * @param {object} params - 宿主传入的注册参数，本插件不用
  * @returns {{hook: boolean, panel: boolean}} 两处注册是否成功
  */
 function registerToolPkg(params) {
-  throw new Error('TODO: 未实现 —— 等骨架验收与钩子事件名确认后再写');
+  const report = { hook: false, panel: false };
+
+  try {
+    ToolPkg.registerAppLifecycleHook({
+      id: HOOK_ID,
+      event: 'application_on_foreground',
+      function: watch.onForeground
+    });
+    report.hook = true;
+    logger.info('已注册前台事件钩子');
+  } catch (error) {
+    logger.error('注册前台钩子失败：' + (error && error.message ? error.message : error));
+  }
+
+  try {
+    ToolPkg.registerToolboxUiModule({
+      id: PANEL_ID,
+      runtime: 'compose_dsl',
+      screen: PANEL_SCREEN,
+      title: { zh: '瞭望塔', en: 'Watchtower' }
+    });
+    report.panel = true;
+    logger.info('已注册面板模块');
+  } catch (error) {
+    logger.error('注册面板失败：' + (error && error.message ? error.message : error));
+  }
+
+  return report;
 }
 
 // ---------------------------------------------------------------------------

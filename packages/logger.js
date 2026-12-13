@@ -52,11 +52,14 @@ let shared = null;
 // 内部工具
 // ---------------------------------------------------------------------------
 
+/** 时区偏移缓存（毫秒）；null 表示还没算出来。 */
+let tzCache = null;
+
 /**
- * 取设备时区偏移（毫秒）。QuickJS 的 Date 本地方法可能按 UTC 走，所以从 Java 桥取。
+ * 从 Java 桥取设备时区偏移。QuickJS 的 Date 本地方法可能按 UTC 走，所以不能信 new Date()。
  * @returns {number|null} 偏移毫秒；取不到返回 null
  */
-function offsetMs() {
+function javaOffset() {
   try {
     const timezone = Java.callStatic('java.util.TimeZone', 'getDefault');
     const value = Number(timezone.getOffset(Date.now()));
@@ -64,6 +67,53 @@ function offsetMs() {
   } catch (error) {
     return null;
   }
+}
+
+/**
+ * 同步取时区偏移，只认缓存与 Java 桥；拿不到返回 null，由调用方决定怎么标。
+ * 写日志走这条，不能为了一行日志去起一次 shell。
+ * @returns {number|null} 偏移毫秒
+ */
+function offsetMs() {
+  if (tzCache !== null) {
+    return tzCache;
+  }
+  const value = javaOffset();
+  if (value !== null) {
+    tzCache = value;
+  }
+  return value;
+}
+
+/**
+ * 异步取时区偏移：Java 桥优先，失败回退 shell 的 date +%z（形如 +0800），结果缓存。
+ * 两条都失败按 0（UTC）处理并记住，免得每次重试。
+ * 全插件只保留这一处时区定义，usage 那边直接调它。
+ * @returns {Promise<number>} 偏移毫秒
+ */
+async function offsetAsync() {
+  const cached = offsetMs();
+  if (cached !== null) {
+    return cached;
+  }
+  if (typeof Tools !== 'undefined' && Tools && Tools.System && typeof Tools.System.shell === 'function') {
+    try {
+      const result = await Tools.System.shell('date +%z');
+      const text = typeof result === 'string'
+        ? result
+        : (result && typeof result.output === 'string' ? result.output : '');
+      const hit = String(text || '').trim().match(/^([+-])(\d{2})(\d{2})$/);
+      if (hit) {
+        const sign = hit[1] === '-' ? -1 : 1;
+        tzCache = sign * (Number(hit[2]) * 3600 + Number(hit[3]) * 60) * 1000;
+        return tzCache;
+      }
+    } catch (error) {
+      // 落到下面的 0
+    }
+  }
+  tzCache = 0;
+  return tzCache;
 }
 
 /**
@@ -292,6 +342,8 @@ function sharedLogger() {
 // ---------------------------------------------------------------------------
 
 exports.readTail = readTail;
+exports.offsetMs = offsetMs;
+exports.offsetAsync = offsetAsync;
 exports.debug = (message) => sharedLogger().debug(message);
 exports.info = (message) => sharedLogger().info(message);
 exports.warn = (message) => sharedLogger().warn(message);

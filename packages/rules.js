@@ -36,8 +36,7 @@ const OTHER_LIMIT_MS = 15 * 60 * 1000;
 
 /** 频控：同一应用两次提示最小间隔 15 分钟。 */
 const REPEAT_GAP_MS = 15 * 60 * 1000;
-/** 频控：同一应用每日提示上限 6 条。 */
-const MAX_HITS_PER_DAY = 6;
+// 频控：每日条数上限已于 2026-12-13 取消（Wujee001 定：不限量）。只留上面的冷却间隔，防同一轮连发。
 
 /** 只窗口管、不进日总量：微信、豆包。 */
 const LOOSE_APPS = ['com.tencent.mm', 'com.larus.nova'];
@@ -46,13 +45,51 @@ const LOOSE_APPS = ['com.tencent.mm', 'com.larus.nova'];
 const DAILY_CAP_APPS = ['com.deepseek.chat', 'com.ss.android.ugc.aweme'];
 
 /** 硬排除：系统壳与自身，一律不统计。
- *  TODO: 包名待用 list_installed_apps 在真机上核对后填实（桌面/系统UI/设置/Operit/Shizuku/输入法/电话/短信）。
+ *  2026-12-13 真机核对（pm list packages + 当日 ACTIVITY_RESUMED 计数）：桌面 522 次、
+ *  短信 74、手机管家 64、设置 62、电话 14、Shizuku 7 —— 全是系统自己在切，不该计入「你在用」。
+ *  SystemUI / 输入法不产生 ACTIVITY_RESUMED，仍一并排除，防版本差异。
  */
-const EXCLUDED_APPS = [];
+const EXCLUDED_APPS = [
+  'com.ai.assistance.operit',
+  'com.huawei.android.launcher',
+  'com.huawei.desktop.systemui',
+  'com.android.systemui',
+  'com.android.settings',
+  'com.android.providers.settings',
+  'com.android.mms',
+  'com.huawei.ohos.mms',
+  'com.android.mms.service',
+  'com.android.phone',
+  'com.huawei.ohos.inputmethod',
+  'com.huawei.systemmanager',
+  'moe.shizuku.privileged.api'
+];
+
+/** 显示名对照表：只为了消息好读，缺的包直接显示包名。 */
+const LABELS = {
+  'com.tencent.mm': '微信',
+  'com.larus.nova': '豆包',
+  'com.deepseek.chat': 'DeepSeek',
+  'com.ss.android.ugc.aweme': '抖音',
+  'com.xingin.xhs': '小红书',
+  'com.jingdong.app.mall': '京东',
+  'com.easy.abroad': 'Easy Abroad',
+  'com.ai.assistance.operit': 'Operit'
+};
 
 // ---------------------------------------------------------------------------
 // 分类
 // ---------------------------------------------------------------------------
+
+/**
+ * 取包名的显示名，没有对照就返回包名本身。
+ * @param {string} pkg - 包名
+ * @returns {string} 显示名
+ */
+function labelOf(pkg) {
+  const name = String(pkg || '');
+  return LABELS[name] || name;
+}
 
 /**
  * 判一个包属于哪条线。
@@ -60,7 +97,20 @@ const EXCLUDED_APPS = [];
  * @returns {string} 'excluded' | 'loose'（R1）| 'daily'（R2）| 'other'（R3）
  */
 function classify(pkg) {
-  throw new Error('TODO: 未实现 —— 三张名单查表，顺序：excluded → loose → daily → other');
+  const name = String(pkg || '');
+  if (!name) {
+    return 'excluded';
+  }
+  if (EXCLUDED_APPS.indexOf(name) >= 0) {
+    return 'excluded';
+  }
+  if (LOOSE_APPS.indexOf(name) >= 0) {
+    return 'loose';
+  }
+  if (DAILY_CAP_APPS.indexOf(name) >= 0) {
+    return 'daily';
+  }
+  return 'other';
 }
 
 // ---------------------------------------------------------------------------
@@ -79,19 +129,52 @@ function classify(pkg) {
  * @returns {object[]} 命中列表，未命中返回空数组
  */
 function verdict(snapshot, now) {
-  throw new Error('TODO: 未实现 —— R1/R2/R3 各自比较，边界取「≥」');
+  const at = Number(now) > 0 ? Number(now) : Date.now();
+  const apps = (snapshot && snapshot.apps) || {};
+  const hits = [];
+  Object.keys(apps).forEach(function (pkg) {
+    const info = apps[pkg] || {};
+    const kind = classify(pkg);
+    if (kind === 'excluded') {
+      return;
+    }
+    const w45 = Number(info.window45) || 0;
+    const w30 = Number(info.window30) || 0;
+    const today = Number(info.todayMs) || 0;
+    if (kind === 'loose' && w45 >= LOOSE_LIMIT_MS) {
+      hits.push({ pkg: pkg, label: info.label || pkg, kind: 'R1', windowMs: LOOSE_WINDOW_MS, usedMs: w45, limitMs: LOOSE_LIMIT_MS, todayMs: today, now: at });
+      return;
+    }
+    if (kind === 'daily' && today >= DAILY_CAP_MS) {
+      hits.push({ pkg: pkg, label: info.label || pkg, kind: 'R2', windowMs: 0, usedMs: today, limitMs: DAILY_CAP_MS, todayMs: today, now: at });
+      return;
+    }
+    if (kind === 'other' && w30 >= OTHER_LIMIT_MS) {
+      hits.push({ pkg: pkg, label: info.label || pkg, kind: 'R3', windowMs: OTHER_WINDOW_MS, usedMs: w30, limitMs: OTHER_LIMIT_MS, todayMs: today, now: at });
+    }
+  });
+  return hits;
 }
 
 /**
  * 频控：这条命中现在该不该发。
  *
- * 需 record 里有 lastHitTs 与 hitCount（当日累计）。规则：距上次 ≥15 分钟且当日 <6 条。
+ * 只看冷却：距上次提示满 15 分钟才放行，缺记录视为可发。
+ * 每日条数上限已按 2026-12-13 的口径废除，这里不再计数。
  * @param {object} record - 该应用当日计数记录
  * @param {number} now - 当前时间戳
  * @returns {boolean} 该发 true
  */
 function shouldRate(record, now) {
-  throw new Error('TODO: 未实现 —— 缺记录视为可发');
+  const at = Number(now) > 0 ? Number(now) : Date.now();
+  if (!record) {
+    return true;
+  }
+  const last = Number(record.lastHitTs) || 0;
+  if (last <= 0) {
+    return true;
+  }
+  return at - last >= REPEAT_GAP_MS;
 }
 
 // ---------------------------------------------------------------------------
@@ -102,5 +185,6 @@ exports.LOOSE_APPS = LOOSE_APPS;
 exports.DAILY_CAP_APPS = DAILY_CAP_APPS;
 exports.EXCLUDED_APPS = EXCLUDED_APPS;
 exports.classify = classify;
+exports.labelOf = labelOf;
 exports.verdict = verdict;
 exports.shouldRate = shouldRate;

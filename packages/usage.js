@@ -8,7 +8,7 @@
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-13
-// 版本：      1.1.0（2026-12-13 落两个取数口 + usage_probe；区间聚合仍为占位）
+// 版本：      1.2.0（2026-12-13 落两个取数口、区间聚合、usage_probe；时区统一由 logger 提供）
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -16,6 +16,7 @@
 'use strict';
 
 const rules = require('./rules');
+const logger = require('./logger');
 
 // ---------------------------------------------------------------------------
 // 常量
@@ -77,49 +78,13 @@ async function runShell(command) {
 // 时间工具
 // ---------------------------------------------------------------------------
 
-/** 时区偏移缓存（毫秒）；null 表示还没取到。 */
-let tzOffset = null;
-
 /**
- * 从 Java 桥取设备时区偏移。QuickJS 的 Date 本地方法可能按 UTC 走，所以不能信 new Date()。
- * @returns {number|null} 偏移毫秒；取不到返回 null
- */
-function javaOffset() {
-  try {
-    const timezone = Java.callStatic('java.util.TimeZone', 'getDefault');
-    const value = Number(timezone.getOffset(Date.now()));
-    if (isFinite(value)) {
-      return value;
-    }
-  } catch (error) {
-    // Java 桥不可用时落到 shell 兜底
-  }
-  return null;
-}
-
-/**
- * 取设备时区偏移，两条路：Java 桥优先，拿不到再读 shell 的 date +%z（形如 +0800）。
- * 结果缓存；两条都失败按 0（UTC）处理，此时时间戳会整体偏移，窗口判断会失准，日志里要能看出来。
+ * 取设备时区偏移（毫秒），直接复用 logger 的实现：Java 桥优先，失败回退 date +%z，结果缓存。
+ * 全插件只留这一处时区定义，日志时间与判定时间不会各走一条链。
  * @returns {Promise<number>} 偏移毫秒
  */
 async function currentOffset() {
-  if (tzOffset !== null) {
-    return tzOffset;
-  }
-  const viaJava = javaOffset();
-  if (viaJava !== null) {
-    tzOffset = viaJava;
-    return tzOffset;
-  }
-  const zone = await runShell('date +%z');
-  const hit = (zone.output || '').trim().match(/^([+-])(\d{2})(\d{2})$/);
-  if (hit) {
-    const sign = hit[1] === '-' ? -1 : 1;
-    tzOffset = sign * (Number(hit[2]) * 3600 + Number(hit[3]) * 60) * 1000;
-    return tzOffset;
-  }
-  tzOffset = 0;
-  return tzOffset;
+  return logger.offsetAsync();
 }
 
 /**
@@ -185,33 +150,38 @@ function localToEpoch(date, clock, offset) {
 /**
  * 拼出日聚合命令：先截出第一个 In-memory daily 段（遇到 weekly 就退出，避开 user=128 的重复段），
  * 再按包名过滤。实测 5 个包约 8.5 KB。
- * @param {string[]} pkgs - 包名列表
+ * 传 '*' 表示不过滤，段里有什么要什么（真机上这一段本来就只有几个包，多不了多少字节）。
+ * @param {string[]|string} pkgs - 包名列表，或 '*'
  * @returns {string} 命令
  */
 function buildDailyCmd(pkgs) {
+  const head = 'dumpsys usagestats'
+    + ' | awk \'/^user=128/{exit} {print}\''
+    + ' | awk \'/In-memory daily stats/{f=1} f{ if(/In-memory weekly stats/){exit} print }\'';
+  if (pkgs === '*') {
+    return head;
+  }
   const pattern = (pkgs && pkgs.length ? pkgs : DEFAULT_PKGS)
     .map(function (item) { return String(item); })
     .join('|');
-  return 'dumpsys usagestats'
-    + ' | awk \'/^user=128/{exit} {print}\''
-    + ' | awk \'/In-memory daily stats/{f=1} f{ if(/In-memory weekly stats/){exit} print }\''
-    + ' | grep -E "^ *package=(' + pattern + ') "';
+  return head + ' | grep -E "^ *package=(' + pattern + ') "';
 }
 
 /**
  * 解析日聚合输出，取每个包的 totalTimeUsed。
  * @param {string} output - grep 后的文本
- * @param {string[]} pkgs - 关心的包名
+ * @param {string[]|string} pkgs - 关心的包名，或 '*' 表示全收
  * @returns {object} { [pkg]: ms }，没取到的包不出现
  */
 function parseDaily(output, pkgs) {
   const map = {};
-  const wanted = pkgs && pkgs.length ? pkgs : DEFAULT_PKGS;
+  const all = pkgs === '*';
+  const wanted = all ? [] : (pkgs && pkgs.length ? pkgs : DEFAULT_PKGS);
   const lines = String(output || '').split('\n');
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const name = line.match(/^ *package=([^ ]+) /);
-    if (!name || wanted.indexOf(name[1]) < 0 || map[name[1]] !== undefined) {
+    if (!name || (!all && wanted.indexOf(name[1]) < 0) || map[name[1]] !== undefined) {
       continue;
     }
     const used = line.match(/totalTimeUsed="([0-9:]+)"/);
@@ -237,16 +207,26 @@ function parseDaily(output, pkgs) {
  * @returns {Promise<object>} { [pkg]: { ok, ms, error } }
  */
 async function sampleFromDumpsys(pkgs) {
-  const list = pkgs && pkgs.length ? pkgs : DEFAULT_PKGS;
-  const result = await runShell(buildDailyCmd(list));
+  const all = pkgs === '*';
+  const list = all ? [] : (pkgs && pkgs.length ? pkgs : DEFAULT_PKGS);
+  const result = await runShell(buildDailyCmd(all ? '*' : list));
   const out = {};
   if (!result.ok) {
+    if (all) {
+      return out;
+    }
     list.forEach(function (pkg) {
       out[pkg] = { ok: false, ms: 0, error: result.error || 'dumpsys 执行失败' };
     });
     return out;
   }
-  const map = parseDaily(result.output, list);
+  const map = parseDaily(result.output, all ? '*' : list);
+  if (all) {
+    Object.keys(map).forEach(function (pkg) {
+      out[pkg] = { ok: true, ms: map[pkg], error: '' };
+    });
+    return out;
+  }
   list.forEach(function (pkg) {
     out[pkg] = map[pkg] === undefined
       ? { ok: false, ms: 0, error: '日聚合段里没有该包（可能今天没用过）' }
@@ -348,52 +328,110 @@ async function screenAwake() {
 }
 
 // ---------------------------------------------------------------------------
-// 时间线聚合（仍为占位，等商谈）
+// 时间线聚合（2026-12-13 已落地：buildIntervals 补 0 口径，windowMs 求交）
 // ---------------------------------------------------------------------------
 
 /**
  * 把事件数组拼成区间，返回每个包的前台区间列表。
  *
- * 拼法：RESUMED 开区间，遇到下一个 RESUMED / PAUSED / SCREEN_NON_INTERACTIVE 收区间。
+ * 拼法：RESUMED 开区间，遇到下一个 PAUSED / STOPPED / SCREEN_NON_INTERACTIVE / KEYGUARD_SHOWN 收区间。
  * 末条 RESUMED 若到现在仍未收，按 now 收。
  *
- * TODO: 占位待商谈 —— 重复 RESUMED、乱序、跨 0 点怎么处理。
+ * 补 0 口径（已定）：事件被 tail 截掉头部时，只有「看到 RESUMED」才开区间；只看到 PAUSED 的包不回填，
+ * 那截被截掉的一段直接算 0。宁可漏报，不误报。
+ * 重复 RESUMED：保持最早那个起点，不重置（否则会把整段会话缩水成最后一段）。
+ * 乱序：调用方交进来前已由 parseEvents 排序，这里不再兜底。
  *
  * @param {object[]} events - 时间线事件，按时间升序
  * @param {number} now - 当前时间戳
  * @returns {object} { [pkg]: [{start, end}] }
  */
 function buildIntervals(events, now) {
-  throw new Error('TODO: 未实现 —— 收区间规则与畸形事件（重复 RESUMED、乱序）待商谈');
+  const list = Array.isArray(events) ? events : [];
+  const end = Number(now) > 0 ? Number(now) : Date.now();
+  const open = {};
+  const out = {};
+  const closeAll = function (at) {
+    Object.keys(open).forEach(function (pkg) {
+      if (at > open[pkg]) {
+        (out[pkg] = out[pkg] || []).push({ start: open[pkg], end: at });
+      }
+      delete open[pkg];
+    });
+  };
+  for (let i = 0; i < list.length; i += 1) {
+    const item = list[i];
+    const ts = Number(item && item.ts);
+    if (!isFinite(ts) || ts <= 0) {
+      continue;
+    }
+    const type = String(item.type || '');
+    const pkg = String(item.pkg || '');
+    if (type === 'ACTIVITY_RESUMED' && pkg) {
+      if (open[pkg] === undefined) {
+        open[pkg] = ts;
+      }
+      continue;
+    }
+    if (type === 'ACTIVITY_PAUSED' || type === 'ACTIVITY_STOPPED') {
+      if (pkg && open[pkg] !== undefined) {
+        if (ts > open[pkg]) {
+          (out[pkg] = out[pkg] || []).push({ start: open[pkg], end: ts });
+        }
+        delete open[pkg];
+      }
+      continue;
+    }
+    if (type === 'SCREEN_NON_INTERACTIVE' || type === 'KEYGUARD_SHOWN') {
+      closeAll(ts);
+    }
+  }
+  closeAll(end);
+  return out;
 }
 
 /**
  * 某应用在 [now - windowMs, now] 内的前台毫秒数。
  *
- * TODO: 占位待商谈 —— 与区间求交，跨 0 点窗口按「只算今天」处理。
- *
  * @param {string} pkg - 包名
- * @param {number} windowMs - 窗口长度（毫秒）
+ * @param {number} window - 窗口长度（毫秒）
  * @param {number} now - 当前时间戳
- * @param {object[]} events - 当日事件流
+ * @param {object[]|object} events - 事件流，或已算好的 buildIntervals 结果（省重复计算）
  * @returns {number} 毫秒
  */
-function windowMs(pkg, windowMs, now, events) {
-  throw new Error('TODO: 未实现 —— 与区间求交');
+function windowMs(pkg, window, now, events) {
+  const len = Number(window) > 0 ? Number(window) : 0;
+  const end = Number(now) > 0 ? Number(now) : Date.now();
+  const from = end - len;
+  const intervals = Array.isArray(events) ? buildIntervals(events, end) : (events || {});
+  const list = intervals[String(pkg)] || [];
+  let total = 0;
+  for (let i = 0; i < list.length; i += 1) {
+    const s = Math.max(Number(list[i].start) || 0, from);
+    const e = Math.min(Number(list[i].end) || 0, end);
+    if (e > s) {
+      total += e - s;
+    }
+  }
+  return total;
 }
 
 /**
- * 某应用当日（0 点起）累计前台毫秒数。
+ * 某应用自 dayStart 起的前台毫秒数（事件流兜底）。
  *
- * TODO: 占位待商谈 —— 事件流只留尾部，日累计应该以 sampleFromDumpsys 为准，本函数可能取消。
+ * 口径：日累计优先用 sampleFromDumpsys（与系统同源）；本函数只在 dumpsys 取不到时兜底，
+ * 且受 tail 行数限制，可能偏小。
  *
  * @param {string} pkg - 包名
+ * @param {number} dayStart - 当天 0 点的 epoch 毫秒
  * @param {number} now - 当前时间戳
- * @param {object[]} events - 当日事件流
+ * @param {object[]|object} events - 事件流，或 buildIntervals 结果
  * @returns {number} 毫秒
  */
-function todayMs(pkg, now, events) {
-  throw new Error('TODO: 未实现 —— 日累计请走 sampleFromDumpsys');
+function todayMs(pkg, dayStart, now, events) {
+  const end = Number(now) > 0 ? Number(now) : Date.now();
+  const start = Number(dayStart) > 0 ? Number(dayStart) : 0;
+  return windowMs(pkg, end - start, end, events);
 }
 
 // ---------------------------------------------------------------------------
@@ -468,3 +506,6 @@ exports.buildIntervals = buildIntervals;
 exports.windowMs = windowMs;
 exports.todayMs = todayMs;
 exports.usage_probe = usage_probe;
+exports.currentOffset = currentOffset;
+exports.todayText = todayText;
+exports.localToEpoch = localToEpoch;

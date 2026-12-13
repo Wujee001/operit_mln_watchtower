@@ -2,53 +2,69 @@
   函数清单（供逐函数逻辑商谈用）
   格式：文件 :: 函数(入参) -> 返回 —— 用处 | 调用者 | 被调用 | 状态
   状态取值：待定 / 已确认 / 已实现。每行一个函数，不得省略调用关系。
-  作者：@Wujee001  创建日期：2026-12-13  版本：1.0.0  MIT License
+  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.0  MIT License
 -->
 
 [main]
-main.js :: registerToolPkg(params) -> {hook, panel} —— 注册前台钩子与面板 | 调用者: 宿主 | 被调用: watch.onForeground、ToolPkg.* | 待定
+main.js :: registerToolPkg(params) -> {hook, panel} —— 注册前台钩子（application_on_foreground）与面板模块 | 调用者: 宿主 | 被调用: ToolPkg.registerAppLifecycleHook、ToolPkg.registerToolboxUiModule、logger | 已实现
 
 [watch]
-packages/watch.js :: onForeground(payload) -> void —— 钩子回调，记一次前台切换 | 调用者: 宿主 | 被调用: store.appendTimeline、logger | 待定
-packages/watch.js :: tick(reason) -> {ok, hits, delivered, skipped} —— 一轮巡检编排 | 调用者: watch_tick、工作流、面板 | 被调用: store/usage/rules/report | 待定
-packages/watch.js :: watch_tick(params) -> tick 结果 —— 工具入口 | 调用者: AI | 被调用: tick | 待定
-packages/watch.js :: today_report(params) -> 各应用时长与计数 —— 工具入口，只读 | 调用者: AI、面板 | 被调用: store、usage | 待定
-packages/watch.js :: list_hits(params) -> 命中与队列 —— 工具入口 | 调用者: AI、面板 | 被调用: store、report.takePending | 待定
-packages/watch.js :: read_logs(params) -> {lines} —— 工具入口，读日志尾 | 调用者: AI、面板 | 被调用: logger.readTail | 待定
-packages/watch.js :: usage_probe(params) -> 探针报告 —— 工具入口，只读诊断 | 调用者: AI、面板 | 被调用: usage.usage_probe | 已实现
+packages/watch.js :: onForeground(payload) -> void —— 钩子回调：补 leave、记 enter，再跑一轮 tick（受降频闸约束） | 调用者: 宿主 | 被调用: store.appendTimeline、usage.currentOffset、tick、logger | 已实现
+packages/watch.js :: shouldSkipTick(reason, now) -> {skip, gapMs} —— 距上次 tick 不足 5 分钟则跳过，manual 不限 | 调用者: tick | 被调用: 无 | 已实现
+packages/watch.js :: markTick(now) -> void —— 记下本轮开跑时间 | 调用者: tick | 被调用: 无 | 已实现
+packages/watch.js :: tick(reason) -> {ok, day, hits, delivered, queued, skipped, events} —— 一轮巡检编排 | 调用者: watch_tick、onForeground | 被调用: usage/store/rules/report | 已实现
+packages/watch.js :: watch_tick(params) -> tick 结果 —— 工具入口 | 调用者: AI | 被调用: tick | 已实现
+packages/watch.js :: today_report(params) -> {ok, day, apps, pending, events} —— 只读的今日账 | 调用者: AI、面板 | 被调用: sampleFromDumpsys、recentEvents、buildIntervals、windowMs、todayMs、store | 已实现
+packages/watch.js :: list_hits(params) -> {ok, day, total, hits, pending} —— 今日命中与队列长度 | 调用者: AI、面板 | 被调用: store.readSnapshot | 已实现
+packages/watch.js :: take_pending(params) -> {ok, count, items} —— 取走队列，文案现拼；取走即出队 | 调用者: AI（每轮对话开头） | 被调用: usage.currentOffset、report.takePending、report.buildMessage | 已实现
+packages/watch.js :: read_logs(params) -> {ok, path, count, lines} —— 读日志尾，最多 200 行 | 调用者: AI、面板 | 被调用: logger.readTail、logger.logPath | 已实现
+packages/watch.js :: usage_probe(params) -> 探针报告 —— 只读诊断 | 调用者: AI、面板 | 被调用: usage.usage_probe | 已实现
 
 [store]
-packages/store.js :: baseDir() -> string —— 取配置目录 | 调用者: 本模块内 | 被调用: ToolPkg.getConfigDir | 待定
-packages/store.js :: dayKey(timestamp) -> string —— 时间戳转当日键 | 调用者: 本模块内 | 被调用: Java 桥 TimeZone | 待定
-packages/store.js :: appendTimeline(record) -> void —— 追加一条事件 | 调用者: watch.onForeground | 被调用: Tools.Files.write | 待定
-packages/store.js :: readTimeline(key) -> object[] —— 读当日事件 | 调用者: watch.tick | 被调用: Tools.Files.read | 待定
-packages/store.js :: readSnapshot(key) -> object —— 读当日计数/基线 | 调用者: watch.tick、today_report | 被调用: Tools.Files.read | 待定
-packages/store.js :: writeSnapshot(key, data) -> void —— 原子写当日快照 | 调用者: watch.tick | 被调用: Tools.Files.write/move | 待定
+packages/store.js :: baseDir() -> string —— 取配置目录 | 调用者: 本模块内 | 被调用: ToolPkg.getConfigDir | 已实现
+packages/store.js :: dayKey(timestamp, offset) -> string —— 时间戳+偏移后读 UTC 字段得当日键 | 调用者: watch.tick、report.takePending、本模块内 | 被调用: 无 | 已实现
+packages/store.js :: appendTimeline(record) -> void —— 追加一条 enter/leave 记录 | 调用者: watch.onForeground | 被调用: Tools.Files.write | 已实现
+packages/store.js :: readTimeline(key) -> object[] —— 读当日时间线，坏行跳过并排序 | 调用者: 面板（后续） | 被调用: Tools.Files.read | 已实现
+packages/store.js :: readSnapshot(key) -> object —— 读当日计数与队列，缺失返回 {} | 调用者: watch.tick、today_report、list_hits、report.takePending | 被调用: Tools.Files.read | 已实现
+packages/store.js :: writeSnapshot(key, data) -> void —— 临时文件 + 替换的原子写 | 调用者: watch.tick、report.takePending | 被调用: Tools.Files.write/move/deleteFile | 已实现
+packages/store.js :: pruneOld(key) -> number —— 清掉 7 天前的快照与时间线 | 调用者: 尚无（需在 tick 里按天首次调用） | 被调用: Tools.Files.list/deleteFile | 已实现
+packages/store.js :: timelinePath/snapshotPath(key) -> string —— 拼绝对路径 | 调用者: 本模块内 | 被调用: baseDir | 已实现
 
 [usage]
-packages/usage.js :: buildIntervals(events, now) -> {pkg: [{start, end}]} —— 事件拼区间 | 调用者: watch.tick | 被调用: 无 | 待定
-packages/usage.js :: windowMs(pkg, windowMs, now, events) -> number —— 窗口内前台毫秒 | 调用者: watch.tick | 被调用: buildIntervals | 待定
-packages/usage.js :: todayMs(pkg, now, events) -> number —— 当日累计毫秒 | 调用者: watch.tick | 被调用: buildIntervals | 待定
-packages/usage.js :: sampleFromDumpsys(pkgs) -> {pkg: {ok, ms}} —— 日聚合主源，与「健康使用手机」同源 | 调用者: watch.tick、usage_probe | 被调用: Tools.System.shell | 已实现
-packages/usage.js :: parseDaily(output, pkgs) -> {pkg: ms} —— 解析 In-memory daily 段的 totalTimeUsed | 调用者: sampleFromDumpsys | 被调用: msFromHms | 已实现
-packages/usage.js :: recentEvents(minutes, tail) -> {ok, events, bytes} —— 取近端事件流，给窗口用 | 调用者: watch.tick、usage_probe | 被调用: todayText、currentOffset、buildEventsCmd、parseEvents | 已实现
-packages/usage.js :: usage_probe(params) -> {ok, today, perm, daily, events, screen} —— 一次性只读探针 | 调用者: watch.usage_probe、面板 | 被调用: sampleFromDumpsys、recentEvents、screenAwake | 已实现
-packages/usage.js :: screenAwake() -> boolean —— 屏幕是否亮着（mWakefulness） | 调用者: watch.tick、onForeground | 被调用: Tools.System.shell | 已实现
+packages/usage.js :: runShell(command) -> {ok, output, exitCode, error} —— 吞宿主异常，统一返回形态 | 调用者: 本模块内 | 被调用: Tools.System.shell | 已实现
+packages/usage.js :: currentOffset() -> number —— 时区偏移（date +%z），缓存 | 调用者: watch.tick、onForeground、today_report、list_hits | 被调用: runShell | 已实现
+packages/usage.js :: todayText() -> string —— 设备当天日期串 | 调用者: recentEvents | 被调用: runShell | 已实现
+packages/usage.js :: localToEpoch(date, clock, offset) -> number —— 本地时间转 epoch | 调用者: parseEvents、watch.tick、today_report | 被调用: 无 | 已实现
+packages/usage.js :: msFromHms(text) -> number —— h:mm:ss 转毫秒 | 调用者: parseDaily | 被调用: 无 | 已实现
+packages/usage.js :: buildDailyCmd(pkgs) -> string —— 截第一个 daily 段，按包过滤或全收（'*'） | 调用者: sampleFromDumpsys | 被调用: 无 | 已实现
+packages/usage.js :: parseDaily(output, pkgs) -> {pkg: ms} —— 解析 totalTimeUsed | 调用者: sampleFromDumpsys | 被调用: msFromHms | 已实现
+packages/usage.js :: sampleFromDumpsys(pkgs) -> {pkg: {ok, ms, error}} —— 日聚合主源，与「健康使用手机」同源 | 调用者: watch.tick、today_report、usage_probe | 被调用: runShell、buildDailyCmd、parseDaily | 已实现
+packages/usage.js :: buildEventsCmd(today, tail) -> string —— 类型过滤 + 当天 + 尾部行 | 调用者: recentEvents | 被调用: 无 | 已实现
+packages/usage.js :: parseEvents(output, offset) -> object[] —— 解析事件行，排序成升序 | 调用者: recentEvents | 被调用: localToEpoch | 已实现
+packages/usage.js :: recentEvents(minutes, tail) -> {ok, events, bytes, error} —— 近端事件流 | 调用者: watch.tick、today_report、usage_probe | 被调用: todayText、currentOffset、buildEventsCmd、parseEvents | 已实现
+packages/usage.js :: screenAwake() -> boolean —— mWakefulness 判定 | 调用者: usage_probe、面板 | 被调用: runShell | 已实现
+packages/usage.js :: buildIntervals(events, now) -> {pkg: [{start, end}]} —— 事件拼区间（补 0 口径） | 调用者: watch.tick、today_report | 被调用: 无 | 已实现
+packages/usage.js :: windowMs(pkg, window, now, events|intervals) -> number —— 窗口内前台毫秒 | 调用者: watch.tick、today_report | 被调用: buildIntervals | 已实现
+packages/usage.js :: todayMs(pkg, dayStart, now, events|intervals) -> number —— 事件流兜底的当日累计 | 调用者: watch.tick、today_report | 被调用: windowMs | 已实现
+packages/usage.js :: usage_probe(params) -> {ok, today, perm, daily, events, screen} —— 一次性只读探针 | 调用者: watch.usage_probe | 被调用: todayText、runShell、sampleFromDumpsys、recentEvents、screenAwake | 已实现
 
 [rules]
-packages/rules.js :: classify(pkg) -> 'excluded'|'loose'|'daily'|'other' —— 分类 | 调用者: verdict | 被调用: 三张名单 | 待定
-packages/rules.js :: verdict(snapshot, now) -> hit[] —— 跑 R1/R2/R3 | 调用者: watch.tick | 被调用: classify | 待定
-packages/rules.js :: shouldRate(record, now) -> boolean —— 频控 | 调用者: watch.tick | 被调用: 无 | 待定
+packages/rules.js :: classify(pkg) -> 'excluded'|'loose'|'daily'|'other' —— 三张名单查表 | 调用者: verdict、watch.tick、today_report | 被调用: 名单常量 | 已实现
+packages/rules.js :: labelOf(pkg) -> string —— 显示名，缺的回落包名 | 调用者: watch.tick、today_report | 被调用: LABELS 表 | 已实现
+packages/rules.js :: verdict(snapshot, now) -> hit[] —— R1 45/30、R2 日 90、R3 30/15，边界取 ≥ | 调用者: watch.tick | 被调用: classify | 已实现
+packages/rules.js :: shouldRate(record, now) -> boolean —— 同应用 15 分钟冷却（日上限已取消） | 调用者: watch.tick | 被调用: 无 | 已实现
 
 [report]
-packages/report.js :: buildMessage(hit, snapshot) -> string —— 生成观测文案 | 调用者: watch.tick | 被调用: 无 | 待定
-packages/report.js :: deliver(text, meta) -> {ok, channel} —— 通知 + 入队 | 调用者: watch.tick | 被调用: Tools.System.sendNotification、store | 待定
-packages/report.js :: takePending(limit) -> object[] —— 家机取队列 | 调用者: list_hits | 被调用: store | 待定
+packages/report.js :: buildMessage(hit, snapshot) -> string —— 生成观测文案（带时区与门槛） | 调用者: watch.tick | 被调用: clockOf、minOf | 已实现
+packages/report.js :: deliver(text, meta) -> {ok, channel, error} —— 系统通知通道，失败只 WARN | 调用者: watch.tick | 被调用: Tools.System.sendNotification、logger | 已实现
+packages/report.js :: takePending(limit, offset) -> object[] —— 家机取走队列并标记 | 调用者: AI（后续接工具） | 被调用: store.readSnapshot/writeSnapshot、dayKey | 已实现
 
 [logger]
 packages/logger.js :: readTail(logPath, maxLines) -> string[] —— 读日志尾 | 调用者: watch.read_logs、面板 | 被调用: Tools.Files.read | 已实现（复用）
 packages/logger.js :: debug/info/warn/error(message) -> Promise —— 写一行分级日志 | 调用者: 全模块 | 被调用: Tools.Files.write | 已实现（复用）
-packages/logger.js :: logPath() -> string —— 日志路径 | 调用者: 面板、报告 | 被调用: 无 | 已实现（复用）
+packages/logger.js :: logPath() -> string —— 日志路径 | 调用者: watch.read_logs | 被调用: 无 | 已实现（复用）
+packages/logger.js :: offsetMs() -> number|null —— 同步取时区，只认缓存与 Java 桥（写日志用） | 调用者: 本模块内 | 被调用: Java 桥 | 已实现
+packages/logger.js :: offsetAsync() -> Promise<number> —— Java 桥优先、失败回退 date +%z、结果缓存；全插件唯一时区口 | 调用者: usage.currentOffset | 被调用: Tools.System.shell | 已实现
 
 [ui]
-ui/panel/index.ui.js :: Screen(ctx) -> UI 树 —— 面板根组件 | 调用者: 宿主 | 被调用: ctx.callTool | 待定
+ui/panel/index.ui.js :: Screen(ctx) -> UI 树 —— 三段面板（今日账 / 今日命中 / 日志尾），数据全走 ctx.callTool('watchtower:*') | 调用者: 宿主 | 被调用: ctx.callTool、unwrap、colorOf、minText | 已实现
