@@ -7,7 +7,7 @@
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-13
-// 版本：      1.0.0
+// 版本：      1.2.2
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -21,12 +21,19 @@
 /** 日志区显示条数。 */
 const LOG_LINES = 50;
 
-/** 命中规则的说明文字。 */
-const KIND_LABEL = {
-  R1: '45 分钟窗 30 分钟',
-  R2: '今日 90 分钟',
-  R3: '30 分钟窗 15 分钟'
-};
+/**
+ * 命中类型的说明：窗口长度和门槛都从工具返回的数据里取，不在面板里另抄一份数字，
+ * 免得 rules.js 改了门槛、面板还挂旧文案。
+ * @param {object} hit - list_hits 返回的一条
+ * @returns {string} 说明文字
+ */
+function kindText(hit) {
+  const h = hit || {};
+  if (Number(h.windowMin) > 0) {
+    return h.windowMin + ' 分钟窗 ' + h.limitMin + ' 分钟';
+  }
+  return '今日累计 ' + h.limitMin + ' 分钟';
+}
 
 // ---------------------------------------------------------------------------
 // 内部工具
@@ -231,7 +238,7 @@ function Screen(ctx) {
             UI.Row({ fillMaxWidth: true, verticalAlignment: 'centerVertically' }, [
               UI.Text({ text: hit.label || hit.pkg, fontSize: 13, weight: 1 }),
               UI.Text({
-                text: KIND_LABEL[hit.kind] || hit.kind,
+                text: kindText(hit),
                 fontSize: 11,
                 color: colorOf(colors, 'error')
               })

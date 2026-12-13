@@ -3,12 +3,12 @@
 //
 // 提供分级日志，落盘到插件配置目录下的 logs/mln_watchtower.log，超 256KB 轮转为 .log.1。
 // 文件读写走 Tools.Files（write(path, text, true) 即追加，父目录自动创建）；时间取设备时区。
-// 由 mln_discipline/packages/logger.js 原样复用，只改日志文件名与配置目录 id，接口一个未动。
-// 只被 main.js、watch.js、report.js 调用；日志自身任何失败都静默，不影响业务。
+// 复用 mln_discipline/packages/logger.js：改日志文件名与配置目录 id，另加一个统一时区口 offsetAsync。
+// 被 main.js、watch.js、store.js、usage.js、report.js 调用；日志自身任何失败都静默，不影响业务。
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-11
-// 版本：      1.0.0
+// 版本：      1.2.2
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -173,9 +173,15 @@ async function sizeOf(logPath) {
       return Number(match[1]);
     }
   } catch (error) {
-    // 文件不存在等，按未知处理
+    // info 不可用时退到读全文估长度，避免轮转静默失效
   }
-  return -1;
+  try {
+    const raw = await Tools.Files.read(String(logPath || ''));
+    const text = typeof raw === 'string' ? raw : (raw && (raw.content || '')) || '';
+    return text ? byteLen(String(text)) : -1;
+  } catch (error) {
+    return -1;
+  }
 }
 
 /**

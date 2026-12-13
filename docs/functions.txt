@@ -2,7 +2,7 @@
   函数清单（供逐函数逻辑商谈用）
   格式：文件 :: 函数(入参) -> 返回 —— 用处 | 调用者 | 被调用 | 状态
   状态取值：待定 / 已确认 / 已实现。每行一个函数，不得省略调用关系。
-  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.0  MIT License
+  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.2  MIT License
 -->
 
 [main]
@@ -15,10 +15,10 @@ packages/watch.js :: markTick(now) -> void —— 记下本轮开跑时间 | 调
 packages/watch.js :: tick(reason) -> {ok, day, hits, delivered, queued, skipped, events} —— 一轮巡检编排 | 调用者: watch_tick、onForeground | 被调用: usage/store/rules/report | 已实现
 packages/watch.js :: watch_tick(params) -> tick 结果 —— 工具入口 | 调用者: AI | 被调用: tick | 已实现
 packages/watch.js :: today_report(params) -> {ok, day, apps, pending, events} —— 只读的今日账 | 调用者: AI、面板 | 被调用: sampleFromDumpsys、recentEvents、buildIntervals、windowMs、todayMs、store | 已实现
-packages/watch.js :: list_hits(params) -> {ok, day, total, hits, pending} —— 今日命中（带 label）与队列长度 | 调用者: AI、面板 | 被调用: store.readSnapshot、rules.labelOf | 已实现
+packages/watch.js :: list_hits(params) -> {ok, day, total, hits, pending} —— 今日命中（带 label、windowMin）与队列长度 | 调用者: AI、面板 | 被调用: store.readSnapshot、rules.labelOf | 已实现
 packages/watch.js :: take_pending(params) -> {ok, count, items} —— 取走队列，文案现拼；取走即出队 | 调用者: AI（每轮对话开头） | 被调用: usage.currentOffset、report.takePending、report.buildMessage | 已实现
 packages/watch.js :: read_logs(params) -> {ok, path, count, lines} —— 读日志尾，最多 200 行 | 调用者: AI、面板 | 被调用: logger.readTail、logger.logPath | 已实现
-packages/watch.js :: usage_probe(params) -> 探针报告 —— 只读诊断 | 调用者: AI、面板 | 被调用: usage.usage_probe | 已实现
+packages/watch.js :: usage_probe(params) -> 探针报告 —— 只读诊断 | 调用者: AI | 被调用: usage.usage_probe | 已实现
 
 [store]
 packages/store.js :: baseDir() -> string —— 取配置目录 | 调用者: 本模块内 | 被调用: ToolPkg.getConfigDir | 已实现
@@ -31,7 +31,7 @@ packages/store.js :: snapshotPath(key) -> string —— 拼快照绝对路径 | 
 [usage]
 packages/usage.js :: runShell(command) -> {ok, output, exitCode, error} —— 吞宿主异常，统一返回形态 | 调用者: 本模块内 | 被调用: Tools.System.shell | 已实现
 packages/usage.js :: currentOffset() -> number —— 时区偏移，委托 logger.offsetAsync（全插件唯一时区口） | 调用者: watch.tick、today_report、list_hits、report.takePending | 被调用: logger.offsetAsync | 已实现
-packages/usage.js :: todayText() -> string —— 设备当天日期串 | 调用者: recentEvents | 被调用: runShell | 已实现
+packages/usage.js :: todayText() -> string —— 设备当天日期串 | 调用者: recentEvents、usage_probe | 被调用: runShell | 已实现（模块内用，不导出）
 packages/usage.js :: localToEpoch(date, clock, offset) -> number —— 本地时间转 epoch | 调用者: parseEvents、watch.tick、today_report | 被调用: 无 | 已实现
 packages/usage.js :: msFromHms(text) -> number —— h:mm:ss 转毫秒 | 调用者: parseDaily | 被调用: 无 | 已实现
 packages/usage.js :: buildDailyCmd(pkgs) -> string —— 截第一个 daily 段，按包过滤或全收（'*'） | 调用者: sampleFromDumpsys | 被调用: 无 | 已实现
@@ -40,7 +40,7 @@ packages/usage.js :: sampleFromDumpsys(pkgs) -> {pkg: {ok, ms, error}} —— �
 packages/usage.js :: buildEventsCmd(today, tail) -> string —— 类型过滤 + 当天 + 尾部行 | 调用者: recentEvents | 被调用: 无 | 已实现
 packages/usage.js :: parseEvents(output, offset) -> object[] —— 解析事件行，排序成升序 | 调用者: recentEvents | 被调用: localToEpoch | 已实现
 packages/usage.js :: recentEvents(minutes, tail) -> {ok, events, bytes, error} —— 近端事件流 | 调用者: watch.tick、today_report、usage_probe | 被调用: todayText、currentOffset、buildEventsCmd、parseEvents | 已实现
-packages/usage.js :: screenAwake() -> boolean —— mWakefulness 判定 | 调用者: usage_probe、面板 | 被调用: runShell | 已实现
+packages/usage.js :: screenAwake() -> boolean —— mWakefulness 判定 | 调用者: usage_probe（仅探针） | 被调用: runShell | 已实现（模块内用，不导出）
 packages/usage.js :: buildIntervals(events, now) -> {pkg: [{start, end}]} —— 事件拼区间（补 0 口径） | 调用者: watch.tick、today_report | 被调用: 无 | 已实现
 packages/usage.js :: windowMs(pkg, window, now, events|intervals) -> number —— 窗口内前台毫秒 | 调用者: watch.tick、today_report | 被调用: buildIntervals | 已实现
 packages/usage.js :: todayMs(pkg, dayStart, now, events|intervals) -> number —— 事件流兜底的当日累计 | 调用者: watch.tick、today_report | 被调用: windowMs | 已实现
@@ -48,13 +48,13 @@ packages/usage.js :: usage_probe(params) -> {ok, today, perm, daily, events, scr
 
 [rules]
 packages/rules.js :: classify(pkg) -> 'excluded'|'loose'|'daily'|'other' —— 三张名单查表 | 调用者: verdict、watch.tick、today_report | 被调用: 名单常量 | 已实现
-packages/rules.js :: labelOf(pkg) -> string —— 显示名，缺的回落包名 | 调用者: watch.tick、today_report | 被调用: LABELS 表 | 已实现
-packages/rules.js :: verdict(snapshot, now) -> hit[] —— R1 45/30、R2 日 90、R3 30/15，边界取 ≥；三条统一先过「仍在用闸」（近 15 分钟 ≥5 分钟） | 调用者: watch.tick | 被调用: classify | 已实现
+packages/rules.js :: labelOf(pkg) -> string —— 显示名，缺的回落包名 | 调用者: watch.tick、today_report、list_hits | 被调用: LABELS 表 | 已实现
+packages/rules.js :: verdict(snapshot, now) -> hit[] —— R1 45/30、R2 日 90、R3 30/15，边界取 ≥；三条统一先过「仍在用闸」（近 15 分钟 ≥3 分钟） | 调用者: watch.tick | 被调用: classify | 已实现
 packages/rules.js :: shouldRate(record, now) -> boolean —— 同应用 15 分钟冷却（日上限已取消） | 调用者: watch.tick | 被调用: 无 | 已实现
 
 [report]
 packages/report.js :: buildMessage(hit, snapshot) -> string —— 生成观测文案（带时区与门槛） | 调用者: watch.tick | 被调用: clockOf、minOf | 已实现
-packages/report.js :: deliver(text, meta) -> {ok, channel, error} —— 系统通知通道，失败只 WARN | 调用者: watch.tick | 被调用: Tools.System.sendNotification、logger | 已实现
+packages/report.js :: deliver(text) -> {ok, channel, error} —— 系统通知通道，失败只 WARN | 调用者: watch.tick | 被调用: Tools.System.sendNotification、logger | 已实现
 packages/report.js :: takePending(limit, offset) -> object[] —— 取走队列（取走即出队） | 调用者: watch.take_pending | 被调用: store.readSnapshot/writeSnapshot、dayKey | 已实现
 
 [logger]

@@ -46,3 +46,17 @@
 - `today_report` 队列遍历改 `forEach`（原按对象键遍历数组）
 - 文档同步：架构文档路径/版本/待办状态、函数清单调用关系
 
+## 1.2.2 — 2026-12-14
+
+复审修补：文档对齐、清冗余、补日志。
+
+- 文档全线对齐现状：README 删掉已废除的「每日 ≤6 条」、补齐仍在用闸；架构文档的待办项改为实际状态、数据流去掉时间线；函数清单修正调用者与 3 分钟门槛
+- `screenAwake` 三个条件合并成一个（前两个永远不成立的死条件去掉）
+- 轮转 `sizeOf` 在 `Tools.Files.info` 不可用时退回读全文估长度，避免轮转静默失效
+- `store` 读快照/取配置目录失败补 debug 留痕，不再空吞异常
+- 去掉无人使用的导出（`DEFAULT_PKGS`、`todayText`、`screenAwake`）与 `deliver` 的 `meta` 死参数、`takePending` 的死 catch
+- `today_report` 的 `dayStart` 提到循环外；去掉没人消费的 `hitCount` / `lastHitMin`
+- 面板命中类型不再硬编码门槛，改由 `list_hits` 回传的 `windowMin` / `limitMin` 拼出
+- 各文件头注释版本统一到 1.2.2
+- 已知边界保留：事件只取当天日期，00:00 后首个窗口看不到昨天尾巴（已确认接受）
+

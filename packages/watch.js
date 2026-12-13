@@ -7,7 +7,7 @@
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-13
-// 版本：      1.2.0（2026-12-13 落全链路：6 个工具、降频闸、队列、面板数据口）
+// 版本：      1.2.2（2026-12-13 落全链路：6 个工具、降频闸、队列、面板数据口）
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -16,8 +16,8 @@
     "name": "watchtower",
     "display_name": { "zh": "瞭望塔", "en": "Watchtower" },
     "description": {
-        "zh": "只观测的应用时长监视器。按前台事件记时间线，算 45 分钟 / 30 分钟窗口与当日累计，命中就报给你；锁不锁由你决定。",
-        "en": "Observation-only app time monitor. Builds a foreground timeline, computes rolling windows and daily totals, reports hits to you. Locking is your call."
+        "zh": "只观测的应用时长监视器。按 dumpsys 事件流算 45 分钟 / 30 分钟窗口与当日累计，命中就报给你；锁不锁由你决定。",
+        "en": "Observation-only app time monitor. Reads the dumpsys event stream, computes rolling windows and daily totals, reports hits to you. Locking is your call."
     },
     "enabledByDefault": true,
     "category": "System",
@@ -25,8 +25,8 @@
         {
             "name": "watch_tick",
             "description": {
-                "zh": "跑一轮巡检：读今日时间线、算各应用窗口与日累计、按三条规则判定、过频控后投递提示。定时工作流每 15 分钟调用一次，也可手动调。",
-                "en": "Run one sweep: read today's timeline, compute windows and daily totals, apply the three rules, pass rate limiting, then deliver. Call every 15 minutes or manually."
+                "zh": "跑一轮巡检：读今天的 dumpsys 事件流、算各应用窗口与日累计、按三条规则判定、过频控后投递提示。定时工作流每 15 分钟调用一次，也可手动调。",
+                "en": "Run one sweep: read today's dumpsys event stream, compute windows and daily totals, apply the three rules, pass rate limiting, then deliver. Call every 15 minutes or manually."
             },
             "parameters": [
                 {
@@ -273,7 +273,7 @@ async function tick(reason) {
     snapshot.pending.push({ pkg: hit.pkg, label: hit.label, kind: hit.kind, windowMs: hit.windowMs, usedMs: hit.usedMs, limitMs: hit.limitMs, todayMs: hit.todayMs, at: now });
     queued += 1;
     const text = report.buildMessage(hit, snapshot);
-    const sent = await report.deliver(text, { pkg: hit.pkg, kind: hit.kind });
+    const sent = await report.deliver(text);
     if (sent && sent.ok) {
       delivered += 1;
     }
@@ -330,6 +330,7 @@ async function today_report(params) {
   const snapshot = await store.readSnapshot(key);
   const counted = snapshot.apps && typeof snapshot.apps === 'object' ? snapshot.apps : {};
   const queue = Array.isArray(snapshot.pending) ? snapshot.pending : [];
+  const dayStart = usage.localToEpoch(key, '00:00:00', offset);
 
   const seen = {};
   Object.keys(daily).forEach(function (pkg) { if (daily[pkg] && daily[pkg].ok) { seen[pkg] = true; } });
@@ -343,15 +344,12 @@ async function today_report(params) {
       return;
     }
     const snap = daily[pkg];
-    const rec = counted[pkg] || {};
     rows.push({
       pkg: pkg,
       label: rules.labelOf(pkg),
-      todayMin: snap && snap.ok ? Math.round(snap.ms / 60000) : Math.round(usage.todayMs(pkg, usage.localToEpoch(key, '00:00:00', offset), now, intervals) / 60000),
+      todayMin: snap && snap.ok ? Math.round(snap.ms / 60000) : Math.round(usage.todayMs(pkg, dayStart, now, intervals) / 60000),
       window45Min: Math.round(usage.windowMs(pkg, 45 * 60 * 1000, now, intervals) / 60000),
-      window30Min: Math.round(usage.windowMs(pkg, 30 * 60 * 1000, now, intervals) / 60000),
-      hitCount: Number(rec.hitCount) || 0,
-      lastHitMin: rec.lastHitTs ? Math.round((now - Number(rec.lastHitTs)) / 60000) : -1
+      window30Min: Math.round(usage.windowMs(pkg, 30 * 60 * 1000, now, intervals) / 60000)
     });
   });
   rows.sort(function (a, b) { return b.todayMin - a.todayMin; });
@@ -386,6 +384,7 @@ async function list_hits(params) {
         pkg: item.pkg,
         label: item.label || rules.labelOf(item.pkg),
         kind: item.kind,
+        windowMin: Math.round(Number(item.windowMs || 0) / 60000),
         usedMin: Math.round(Number(item.usedMs || 0) / 60000),
         limitMin: Math.round(Number(item.limitMs || 0) / 60000),
         todayMin: Math.round(Number(item.todayMs || 0) / 60000),

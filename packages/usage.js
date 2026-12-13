@@ -8,7 +8,7 @@
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-13
-// 版本：      1.2.0（2026-12-13 落两个取数口、区间聚合、usage_probe；时区统一由 logger 提供）
+// 版本：      1.2.2（2026-12-13 落两个取数口、区间聚合、usage_probe；时区统一由 logger 提供）
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -285,11 +285,12 @@ function parseEvents(output, offset) {
 }
 
 /**
- * 取近 minutes 分钟内的事件流，供 R1/R3 的滚动窗口与 R5 的亮灭屏口径使用。
+ * 取近 minutes 分钟内的事件流，供滚动窗口与区间聚合使用。
  *
- * 调用者: watch.tick、usage_probe
- * 依赖: runShell + parseEvents + nowText
+ * 调用者: watch.tick、watch.today_report、usage_probe
+ * 依赖: runShell + parseEvents + todayText
  * 失败表现: 命令失败返回 ok:false、events 空数组，由 watch 决定降级（不编造用量）。
+ * 已知边界: 只取当天日期的事件，00:00 之后的头一个窗口看不到昨天尾巴，接受少算。
  *
  * @param {number} [minutes] - 回看多少分钟，默认 60
  * @param {number} [tail] - 尾部行数，默认 EVENT_TAIL
@@ -324,11 +325,12 @@ async function screenAwake() {
   if (!text) {
     return true;
   }
-  return text.indexOf('mWakefulness=awake') >= 0 || text.indexOf('mwakfulness=awake') >= 0 || text.indexOf('awake') >= 0;
+  // 实测输出形如 mWakefulness=Awake / mWakefulness=Asleep；统一小写后只认 awake
+  return text.indexOf('awake') >= 0;
 }
 
 // ---------------------------------------------------------------------------
-// 时间线聚合（2026-12-13 已落地：buildIntervals 补 0 口径，windowMs 求交）
+// 区间聚合（2026-12-13 已落地：buildIntervals 补 0 口径，windowMs 求交）
 // ---------------------------------------------------------------------------
 
 /**
@@ -342,7 +344,7 @@ async function screenAwake() {
  * 重复 RESUMED：保持最早那个起点，不重置（否则会把整段会话缩水成最后一段）。
  * 乱序：调用方交进来前已由 parseEvents 排序，这里不再兜底。
  *
- * @param {object[]} events - 时间线事件，按时间升序
+ * @param {object[]} events - 事件流（parseEvents 的输出），按时间升序
  * @param {number} now - 当前时间戳
  * @returns {object} { [pkg]: [{start, end}] }
  */
@@ -497,14 +499,11 @@ async function usage_probe(params) {
 // 导出
 // ---------------------------------------------------------------------------
 
-exports.DEFAULT_PKGS = DEFAULT_PKGS;
 exports.sampleFromDumpsys = sampleFromDumpsys;
 exports.recentEvents = recentEvents;
-exports.screenAwake = screenAwake;
 exports.buildIntervals = buildIntervals;
 exports.windowMs = windowMs;
 exports.todayMs = todayMs;
 exports.usage_probe = usage_probe;
 exports.currentOffset = currentOffset;
-exports.todayText = todayText;
 exports.localToEpoch = localToEpoch;

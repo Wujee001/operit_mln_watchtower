@@ -7,12 +7,14 @@
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-13
-// 版本：      1.2.0
+// 版本：      1.2.2
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
 
 'use strict';
+
+const logger = require('./logger');
 
 // ---------------------------------------------------------------------------
 // 常量
@@ -38,6 +40,7 @@ function baseDir() {
     dir = ToolPkg.getConfigDir('mln_watchtower') || '';
   } catch (error) {
     dir = '';
+    logger.debug('取配置目录失败：' + (error && error.message ? error.message : error));
   }
   return dir;
 }
@@ -100,6 +103,8 @@ async function readSnapshot(key) {
     const data = JSON.parse(text);
     return data && typeof data === 'object' ? data : {};
   } catch (error) {
+    // 当天首轮还没文件是常态，用 debug 留痕，不污染 INFO 日志
+    logger.debug('读快照失败（当天首轮属正常）：' + (error && error.message ? error.message : error));
     return {};
   }
 }

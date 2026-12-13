@@ -8,7 +8,7 @@
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-13
-// 版本：      1.1.0
+// 版本：      1.2.2
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -89,10 +89,9 @@ function buildMessage(hit, snapshot) {
  * 插件内调不到 chat_with_agent 是既定风险，若哪天确认能调，再在这里加直投分支。
  *
  * @param {string} text - 文案
- * @param {object} [meta] - { pkg, kind }
  * @returns {Promise<object>} { ok, channel, error }
  */
-async function deliver(text, meta) {
+async function deliver(text) {
   const body = String(text || '');
   const title = '瞭望塔';
   if (typeof Tools === 'undefined' || !Tools || !Tools.System || typeof Tools.System.sendNotification !== 'function') {
@@ -119,12 +118,7 @@ async function takePending(limit, offset) {
   const max = Number(limit) > 0 ? Math.floor(Number(limit)) : 10;
   const now = Date.now();
   const key = store.dayKey(now, isFinite(Number(offset)) ? Number(offset) : 0);
-  let snapshot = {};
-  try {
-    snapshot = await store.readSnapshot(key);
-  } catch (error) {
-    return [];
-  }
+  const snapshot = await store.readSnapshot(key);
   const queue = Array.isArray(snapshot.pending) ? snapshot.pending : [];
   if (!queue.length) {
     return [];
