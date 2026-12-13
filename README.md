@@ -1,0 +1,48 @@
+<!--
+  MLN 瞭望塔 · README
+  只观测不执法的应用时长监视插件（Operit ToolPkg）。
+  作者：@Wujee001  创建日期：2026-12-13  版本：1.0.0  MIT License
+-->
+
+# MLN 瞭望塔（mln_watchtower）
+
+Operit 插件。按前台事件记应用时间线，算滚动窗口与日累计，命中就报给家机（AI）；**锁不锁、锁多久由家机自己定，本插件不下手**。
+
+## 规则口径
+
+- R1 微信、豆包：不进日总量；45 分钟内前台累计 ≥30 分钟 → 提示
+- R2 DeepSeek、抖音：当日前台累计 ≥90 分钟 → 提示
+- R3 其它应用：30 分钟内前台累计 ≥15 分钟 → 提示
+- R5 计时：awake 且在前台才算；灭屏、切走、挂待命不计
+- 频控：同应用两次提示 ≥15 分钟，每日 ≤6 条
+
+## 安装
+
+1. 包体 `.toolpkg`（zip，根含 manifest.json / main.js / packages / ui）
+2. 落到 `packages/` 目录，或发调试广播 `com.ai.assistance.operit.DEBUG_INSTALL_TOOLPKG`
+3. 包管理 → 插件 → 右下「+」
+
+## 目录
+
+```
+manifest.json        插件清单
+main.js              注册前台钩子与面板
+packages/watch.js    4 个工具 + 钩子 + 编排
+packages/store.js    时间线与快照读写
+packages/usage.js    区间聚合、dumpsys 兜底
+packages/rules.js    口径与判定（纯函数）
+packages/report.js   文案与投递
+packages/logger.js   分级日志（复用 mln_discipline）
+ui/panel/            面板
+docs/                架构 / 函数清单 / 状态
+```
+
+## 边界
+
+- 不锁、不 suspend、不判解锁条件 —— 那属于 `mln_discipline`
+- 不常驻、不自建定时 —— QuickJS 无常驻，调度归工作流/宿主
+- 不统计系统壳（桌面、设置、Operit、Shizuku、输入法、电话、短信）
+
+## 状态
+
+骨架阶段：所有函数均为占位（签名 + docstring + TODO），除 `logger.js` 为复用实现。
