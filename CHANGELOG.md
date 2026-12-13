@@ -78,3 +78,11 @@
 - `hourKeys` 样点步数由固定 8 步（只盖 120 分钟）改为按跨度算、上限一天 97 个，回看超过 120 分钟不再断桶
 - `watch` 的 hits 上限收成 `HITS_CAP` 常量；`recentEvents()` 空参取默认 90，不再各写一份数字
 - 注释与文档对齐现状：`hourKeys` 步进/桶数、探针默认与事件范围、日聚合全收、main/store/usage/panel 的日志与异常描述、参考工程路径；函数清单补「只列主干与对外函数」说明
+
+## 1.2.4 — 2026-12-14
+
+真机装包后发现读快照必败，本版修掉。
+
+- 修 `store.readSnapshot`：宿主 `Tools.Files.read` 返回带 `content` 的对象，原先 `String(read(...))` 得到 `[object Object]`，`JSON.parse` 必抛；改为字符串 / `content` / `output` 三态取文本（与 mln_discipline `pickText` 同口径）
+- 真机现象（1.2.3 包）：日志 `读快照失败（当天首轮属正常）：unexpected token: 'object'`；后果是冷却失效（抖音 R2 在 23:28–23:37 连发 5 次）、`take_pending` 永远看到空队列
+- 版本号 1.2.3 → 1.2.4：同版本号覆盖包时宿主不重新导入，实测换了文件重启仍是老代码，必须升版本

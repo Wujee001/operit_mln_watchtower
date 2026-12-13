@@ -7,7 +7,7 @@
 //
 // 作者：      @Wujee001
 // 创建日期：  2026-12-13
-// 版本：      1.2.3
+// 版本：      1.2.4
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -99,7 +99,14 @@ async function readSnapshot(key) {
     return {};
   }
   try {
-    const text = String(await Tools.Files.read(path) || '');
+    // 宿主 Tools.Files.read 返回对象（带 content），不是裸字符串；直接 String() 会得到 [object Object]
+    const raw = await Tools.Files.read(path);
+    const text = typeof raw === 'string'
+      ? raw
+      : String((raw && (raw.content || raw.output)) || '');
+    if (!text) {
+      return {};
+    }
     const data = JSON.parse(text);
     return data && typeof data === 'object' ? data : {};
   } catch (error) {

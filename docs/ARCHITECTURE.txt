@@ -1,10 +1,10 @@
 <!--
   架构说明文档
   记录已确认架构与每个模块的备注，供后续逐函数商谈对照。
-  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.3  MIT License
+  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.4  MIT License
 -->
 
-[项目] mln_watchtower    [形态] Operit ToolPkg 插件（.toolpkg，QuickJS）    [根目录] D:\desk_item\python_try\Operit_plugin\operit_mln_watchtower    [版本] 1.2.3    [环境] 无构建链；Operit 1.12.2 / API 1.0.1 / Shizuku 已授权
+[项目] mln_watchtower    [形态] Operit ToolPkg 插件（.toolpkg，QuickJS）    [根目录] D:\desk_item\python_try\Operit_plugin\operit_mln_watchtower    [版本] 1.2.4    [环境] 无构建链；Operit 1.12.2 / API 1.0.1 / Shizuku 已授权
 
 [定位] 只观测不执法。插件算时长、报事实；锁不锁、锁多久由家机（AI）调 discipline:lock_app 决定。
 
@@ -30,7 +30,7 @@ operit_mln_watchtower/
   依赖: schema_version=1；api_version 固定 1.0.1
   异常: api_version 不支持时整包拒绝加载
   日志: 无
-  状态: 盘上装载的是 1.2.1 包；1.2.3 改动尚未重新打包推送
+  状态: 1.2.4 已导入并在真机运行（2026-12-14 00:57，日志无解析失败）
 
 [模块] main.js
   职责: 注册前台事件钩子与面板入口
