@@ -1,10 +1,10 @@
 <!--
   架构说明文档
   记录已确认架构与每个模块的备注，供后续逐函数商谈对照。
-  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.4  MIT License
+  作者：@Wujee001  创建日期：2026-12-13（最近更新 2026-12-15）  版本：1.2.5  MIT License
 -->
 
-[项目] mln_watchtower    [形态] Operit ToolPkg 插件（.toolpkg，QuickJS）    [根目录] D:\desk_item\python_try\Operit_plugin\operit_mln_watchtower    [版本] 1.2.4    [环境] 无构建链；Operit 1.12.2 / API 1.0.1 / Shizuku 已授权
+[项目] mln_watchtower    [形态] Operit ToolPkg 插件（.toolpkg，QuickJS）    [根目录] D:\desk_item\python_try\Operit_plugin\operit_mln_watchtower    [版本] 1.2.5    [环境] 无构建链；Operit 1.12.2 / API 1.0.1 / Shizuku 已授权
 
 [定位] 只观测不执法。插件算时长、报事实；锁不锁、锁多久由家机（AI）调 discipline:lock_app 决定。
 
@@ -16,8 +16,8 @@ operit_mln_watchtower/
 │  ├─ watch.js                子包入口：6 个工具 + 前台钩子 + 巡检编排
 │  ├─ store.js                当日快照（计数 + 待投递队列）的读写口
 │  ├─ usage.js                dumpsys 事件流 → 区间 → 窗口/日累计；日聚合段取当日总量
-│  ├─ rules.js                纯逻辑：分类 + R1/R2/R3 + 频控
-│  ├─ report.js               文案生成 + 通知/待投递队列
+│  ├─ rules.js                纯逻辑：分类 + 单条 30/15 判定 + 频控
+│  ├─ report.js               文案生成 + 系统通知（队列由 watch 写 store，report 只负责取走）
 │  └─ logger.js               分级日志（复用 mln_discipline，改日志名与配置目录 id，新增统一时区口）
 ├─ ui/panel/index.ui.js       compose_dsl 面板
 ├─ docs/                      架构、函数清单、状态
@@ -30,7 +30,7 @@ operit_mln_watchtower/
   依赖: schema_version=1；api_version 固定 1.0.1
   异常: api_version 不支持时整包拒绝加载
   日志: 无
-  状态: 1.2.4 已导入并在真机运行（2026-12-14 00:57，日志无解析失败）
+  状态: 1.2.4 已在真机跑通；1.2.5（单条规则）待装
 
 [模块] main.js
   职责: 注册前台事件钩子与面板入口
@@ -90,19 +90,17 @@ operit_mln_watchtower/
   异常: 取不到数据渲染空态
   日志: 不写日志
 
-[规则口径]（2026-12-13 由 Wujee001 定，改动须商谈）
-  R1 微信 com.tencent.mm、豆包 com.larus.nova：不进日总量；45 分钟窗口内前台累计 ≥30 分钟 → 提示
-  R2 DeepSeek com.deepseek.chat、抖音 com.ss.android.ugc.aweme：当日前台累计 ≥90 分钟 → 提示
-  R3 其它应用：30 分钟窗口内前台累计 ≥15 分钟 → 提示
-  R4 锁：插件永不自己锁，提示只报事实；锁由家机调 discipline:lock_app
-  R5 计时口径：前台（ACTIVITY_RESUMED）才算，PAUSED/STOPPED、SCREEN_NON_INTERACTIVE、KEYGUARD_SHOWN 收区间；不看 awake，也不看是否有人操作
-  仍在用闸：三条规则统一要求最近 15 分钟内前台 ≥3 分钟才提示，停手约 12 分钟后静默
+[规则口径]（2026-12-15 由 Wujee001 收成一条，改动须商谈）
+  判定：任意应用 30 分钟窗口内前台累计 ≥15 分钟 → 提示（kind = W30）
+  已废：R2 日上限 90 分钟（DeepSeek / 抖音不再单列）；R1 微信 / 豆包的 45 分钟窗 ≥30 分钟放宽也一并取消
+  计时口径：前台（ACTIVITY_RESUMED）才算，PAUSED/STOPPED、SCREEN_NON_INTERACTIVE、KEYGUARD_SHOWN 收区间，别的包 RESUMED 也收（前台换人）；不看 awake，也不看是否有人操作
+  仍在用闸：最近 15 分钟内前台 ≥3 分钟才提示，停手约 12 分钟后静默
   频控：同一应用两次提示 ≥15 分钟；每日条数上限已废除（2026-12-13 定，不设总量限制）
+  边界：窗口与门槛都取 ≥
 
-[名单口径]（2026-12-13 定，防误会）
-本插件没有白名单。名单只有两张：
-  1) 硬排除黑名单 EXCLUDED_APPS 共 13 项（Operit、桌面、SystemUI、设置、短信、电话、输入法、手机管家、Shizuku、两个 provider）
-  2) 四个特例：微信 / 豆包 走 R1 窗口；DeepSeek / 抖音 走 R2 日上限
+[名单口径]（2026-12-13 定，2026-12-15 随单条规则简化）
+本插件没有白名单，也没有特例包，只有一张硬排除黑名单 EXCLUDED_APPS 共 13 项
+（Operit、桌面、SystemUI、设置、短信、电话、输入法、手机管家、Shizuku、两个 provider）；名单外的包一律同一条规则。
 mln_discipline 那份 36 项可锁白名单与本插件无关，两本账不混用、不互相取数。
 
 [数据流]
@@ -111,7 +109,7 @@ mln_discipline 那份 36 项可锁白名单与本插件无关，两本账不混�
   → usage.recentEvents（dumpsys 事件流，90 分钟小时桶 + 2000 行兜底）
   → usage.sampleFromDumpsys('*')（日聚合段全收）
   → usage.buildIntervals → windowMs / todayMs
-  → rules.verdict → rules.shouldRate（同应用 15 分钟冷却）
+  → rules.verdict（30 分钟窗 ≥15 分钟 + 仍在用闸）→ rules.shouldRate（同应用 15 分钟冷却）
   → report.buildMessage → report.deliver（通知栏）
   → store.writeSnapshot（hits / pending，队列上限 100）
   → logger
@@ -146,18 +144,18 @@ mln_discipline 那份 36 项可锁白名单与本插件无关，两本账不混�
 [风险]
 1) 精度：窗口必须靠事件流，日聚合只给总数、给不了「什么时候」。日累计走日聚合（与系统一致），窗口走事件流
 2) 通道：插件大概率调不到 chat_with_agent，先用「通知 + 待投递队列」
-3) 待命盲区：微信挂前台但没在看，R5 只堵「灭屏 / 非前台」，堵不住这一层，留给家机判
+3) 待命盲区：应用挂前台但没在看，计时口径只堵「灭屏 / 非前台」，堵不住这一层，留给家机判
 4) 事件流体积随切应用频率涨：已改为小时桶取数（时间够、行数只兜底），不再用固定 120 行截断窗口
 5) dumpsys 段名/字段随 ROM 变化，换机要重跑 usage_probe
 
 [验收]
 0) 真机调 watchtower:usage_probe，权限 allow、日聚合 5 个数出得来、事件流有量、亮灭屏正确
-1) 真机切进抖音 15 分钟再切出，watch_tick 报出的窗口用量与今日累计正确
-2) 微信挂着待命 + 灭屏 30 分钟，不产生提示
+1) 真机切进任意应用 16 分钟再切出，watch_tick 报出的窗口用量与今日累计正确
+2) 应用挂着待命 + 灭屏 30 分钟，不产生提示
 3) 家机收到提示后自行调 discipline:lock_app 能锁上（本插件不参与锁）
 4) 快照文件损坏后，插件仍能起来并降级为「本轮不报」
 
 [待确认]
-1) 事件流改按 90 分钟小时桶取 + tail 2000 兜底；桶的体积与行数够不够盖 45 分钟窗，需真机复看
+1) 事件流按 90 分钟小时桶取 + tail 2000 兜底；桶的体积与行数够不够盖 30 分钟窗，需真机复看
 2) 硬排除清单已按真机核对（当日 ACTIVITY_RESUMED 计数：桌面 522、短信 74、手机管家 64、设置 62、电话 14、Shizuku 7）
 3) 保留天数取 7 天，若要长跑对比历史再调

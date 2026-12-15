@@ -3,7 +3,7 @@
   格式：文件 :: 函数(入参) -> 返回 —— 用处 | 调用者 | 被调用 | 状态
   状态取值：待定 / 已确认 / 已实现。每行一个函数，不得省略调用关系。
   只列主干与对外函数；pad2 / clockOf / minOf / sizeOf / unwrap 这类内部小工具不单列。
-  作者：@Wujee001  创建日期：2026-12-13  版本：1.2.4  MIT License
+  作者：@Wujee001  创建日期：2026-12-13（最近更新 2026-12-15）  版本：1.2.5  MIT License
 -->
 
 [main]
@@ -43,16 +43,16 @@ packages/usage.js :: parseEvents(output, offset) -> object[] —— 解析事件
 packages/usage.js :: recentEvents(minutes, tail) -> {ok, events, bytes, error} —— 近端事件流，默认回看 90 分钟 | 调用者: watch.tick、today_report、usage_probe | 被调用: hourKeys、currentOffset、buildEventsCmd、parseEvents | 已实现
 packages/usage.js :: hourKeys(now, minutes, offset) -> string[] —— 覆盖回看区间的「日期+小时」桶，跨 0 点也在内 | 调用者: recentEvents | 被调用: hourKeyOf | 已实现（模块内用）
 packages/usage.js :: screenAwake() -> boolean —— mWakefulness 判定 | 调用者: usage_probe（仅探针） | 被调用: runShell | 已实现（模块内用，不导出）
-packages/usage.js :: buildIntervals(events, now) -> {pkg: [{start, end}]} —— 事件拼区间（补 0 口径） | 调用者: watch.tick、today_report | 被调用: 无 | 已实现
+packages/usage.js :: buildIntervals(events, now) -> {pkg: [{start, end}]} —— 事件拼区间（补 0 口径；自己的 PAUSED/STOPPED、灭屏、锁屏、别的包 RESUMED 都收区间） | 调用者: watch.tick、today_report | 被调用: 无 | 已实现
 packages/usage.js :: windowMs(pkg, window, now, events|intervals) -> number —— 窗口内前台毫秒 | 调用者: watch.tick、today_report | 被调用: buildIntervals | 已实现
 packages/usage.js :: todayMs(pkg, dayStart, now, events|intervals) -> number —— 事件流兜底的当日累计 | 调用者: watch.tick、today_report | 被调用: windowMs | 已实现
 packages/usage.js :: usage_probe(params) -> {ok, today, perm, daily, events, screen} —— 一次性只读探针 | 调用者: watch.usage_probe | 被调用: todayText、runShell、sampleFromDumpsys、recentEvents、screenAwake | 已实现
 
 [rules]
-packages/rules.js :: classify(pkg) -> 'excluded'|'loose'|'daily'|'other' —— 三张名单查表 | 调用者: verdict、watch.tick、today_report | 被调用: 名单常量 | 已实现
+packages/rules.js :: classify(pkg) -> 'excluded'|'watch' —— 只查硬排除黑名单，其余一律观测 | 调用者: verdict、watch.tick、today_report | 被调用: EXCLUDED_APPS | 已实现
 packages/rules.js :: labelOf(pkg) -> string —— 显示名，缺的回落包名 | 调用者: watch.tick、today_report、list_hits | 被调用: LABELS 表 | 已实现
-packages/rules.js :: verdict(snapshot, now) -> hit[] —— R1 45/30、R2 日 90、R3 30/15，边界取 ≥；三条统一先过「仍在用闸」（近 15 分钟 ≥3 分钟） | 调用者: watch.tick | 被调用: classify | 已实现
-packages/rules.js :: shouldRate(record, now) -> boolean —— 同应用 15 分钟冷却（日上限已取消） | 调用者: watch.tick | 被调用: 无 | 已实现
+packages/rules.js :: verdict(snapshot, now) -> hit[] —— 单条判定：30 分钟窗 ≥15 分钟（kind=W30），先过「仍在用闸」（近 15 分钟 ≥3 分钟） | 调用者: watch.tick | 被调用: classify、labelOf | 已实现
+packages/rules.js :: shouldRate(record, now) -> boolean —— 同应用 15 分钟冷却 | 调用者: watch.tick | 被调用: 无 | 已实现
 
 [report]
 packages/report.js :: buildMessage(hit, snapshot) -> string —— 生成观测文案（带时区与门槛） | 调用者: watch.tick、watch.take_pending | 被调用: clockOf、minOf | 已实现

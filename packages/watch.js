@@ -6,8 +6,8 @@
 // 算窗口 → 跑规则 → 频控 → 入队与投递；本模块只编排，不做判定也不写文案。
 //
 // 作者：      @Wujee001
-// 创建日期：  2026-12-13
-// 版本：      1.2.4（2026-12-13 落全链路：6 个工具、降频闸、队列、面板数据口）
+// 创建日期：  2026-12-13（最近更新 2026-12-15）
+// 版本：      1.2.5（2026-12-13 落全链路：6 个工具、降频闸、队列、面板数据口）
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -16,8 +16,8 @@
     "name": "watchtower",
     "display_name": { "zh": "瞭望塔", "en": "Watchtower" },
     "description": {
-        "zh": "只观测的应用时长监视器。按 dumpsys 事件流算 45 分钟 / 30 分钟窗口与当日累计，命中就报给你；锁不锁由你决定。",
-        "en": "Observation-only app time monitor. Reads the dumpsys event stream, computes rolling windows and daily totals, reports hits to you. Locking is your call."
+        "zh": "只观测的应用时长监视器。按 dumpsys 事件流算 30 分钟窗口与当日累计，窗内超 15 分钟就报给你；锁不锁由你决定。",
+        "en": "Observation-only app time monitor. Reads the dumpsys event stream, computes a rolling 30-minute window and daily totals, reports when an app passes 15 minutes inside it. Locking is your call."
     },
     "enabledByDefault": true,
     "category": "System",
@@ -25,8 +25,8 @@
         {
             "name": "watch_tick",
             "description": {
-                "zh": "跑一轮巡检：读今天的 dumpsys 事件流、算各应用窗口与日累计、按三条规则判定、过频控后投递提示。定时工作流每 15 分钟调用一次，也可手动调。",
-                "en": "Run one sweep: read today's dumpsys event stream, compute windows and daily totals, apply the three rules, pass rate limiting, then deliver. Call every 15 minutes or manually."
+                "zh": "跑一轮巡检：读今天的 dumpsys 事件流、算各应用 30 分钟窗与日累计、窗内超 15 分钟且仍在用就判定命中、过频控后投递提示。定时工作流每 15 分钟调用一次，也可手动调。",
+                "en": "Run one sweep: read today's dumpsys event stream, compute the 30-minute window and daily totals, apply the rule to apps still in use, pass rate limiting, then deliver. Call every 15 minutes or manually."
             },
             "parameters": [
                 {
@@ -40,8 +40,8 @@
         {
             "name": "today_report",
             "description": {
-                "zh": "看今天的账：每个被统计应用的前台总时长、45 分钟与 30 分钟窗口内的用量、待投递条数。只读，不改任何状态。",
-                "en": "Today's ledger: per-app foreground total, rolling 45/30-minute usage, and pending count. Read-only."
+                "zh": "看今天的账：每个被统计应用的前台总时长、30 分钟窗口内的用量、待投递条数。只读，不改任何状态。",
+                "en": "Today's ledger: per-app foreground total, rolling 30-minute usage, and pending count. Read-only."
             },
             "parameters": []
         },
@@ -241,8 +241,7 @@ async function tick(reason) {
     const snap = daily[pkg];
     apps[pkg] = {
       label: rules.labelOf(pkg),
-      window45: usage.windowMs(pkg, rules.LOOSE_WINDOW_MS, now, intervals),
-      window30: usage.windowMs(pkg, rules.OTHER_WINDOW_MS, now, intervals),
+      window30: usage.windowMs(pkg, rules.WATCH_WINDOW_MS, now, intervals),
       window15: usage.windowMs(pkg, rules.ACTIVE_WINDOW_MS, now, intervals),
       todayMs: snap && snap.ok ? snap.ms : usage.todayMs(pkg, dayStart, now, intervals)
     };
@@ -351,8 +350,7 @@ async function today_report(params) {
       pkg: pkg,
       label: rules.labelOf(pkg),
       todayMin: snap && snap.ok ? Math.round(snap.ms / 60000) : Math.round(usage.todayMs(pkg, dayStart, now, intervals) / 60000),
-      window45Min: Math.round(usage.windowMs(pkg, rules.LOOSE_WINDOW_MS, now, intervals) / 60000),
-      window30Min: Math.round(usage.windowMs(pkg, rules.OTHER_WINDOW_MS, now, intervals) / 60000)
+      window30Min: Math.round(usage.windowMs(pkg, rules.WATCH_WINDOW_MS, now, intervals) / 60000)
     });
   });
   rows.sort(function (a, b) { return b.todayMin - a.todayMin; });

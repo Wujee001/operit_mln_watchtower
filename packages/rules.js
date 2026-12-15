@@ -1,12 +1,12 @@
 // ============================================================================
 // 规则模块
 //
-// 纯逻辑：分类、三条判定线、频控。不碰文件、不发通知、不打日志，输入输出全是普通对象。
-// 由 watch.js 调用；usage.js 也用它的名单拼黑名单与默认名单。改口径只改这里的常量，别散到别处。
+// 纯逻辑：分类、单条判定线、频控。不碰文件、不发通知、不打日志，输入输出全是普通对象。
+// 由 watch.js 调用；usage.js 也用它的黑名单拼 grep -v。改口径只改这里的常量，别散到别处。
 //
 // 作者：      @Wujee001
-// 创建日期：  2026-12-13
-// 版本：      1.2.4
+// 创建日期：  2026-12-13（最近更新 2026-12-15）
+// 版本：      1.2.5
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -16,41 +16,27 @@
 // ---------------------------------------------------------------------------
 // 口径常量
 //
-// 单位统一毫秒。R1/R2/R3 的数值由 Wujee001 在 2026-12-13 定下，改动须走商谈。
-// R6（抑制窗）已于 2026-12-13 取消：注入侧关掉了「应用使用时长 / 当前屏幕应用」，
-// 不再有重复推送，规则回到 R1–R5 五条，本模块不留抑制窗逻辑。
+// 单位统一毫秒。2026-12-15 收成一条：不再给 DeepSeek / 抖音单开日上限，
+// 也不再给微信 / 豆包放宽到 45/30，所有应用一律「30 分钟窗内 ≥15 分钟」。
+// 改动须走商谈。
 // ---------------------------------------------------------------------------
 
-/** R1 窗口：45 分钟。 */
-const LOOSE_WINDOW_MS = 45 * 60 * 1000;
-/** R1 阈值：窗口内 30 分钟。 */
-const LOOSE_LIMIT_MS = 30 * 60 * 1000;
-
-/** R2 日上限：1.5 小时。 */
-const DAILY_CAP_MS = 90 * 60 * 1000;
-
-/** R3 窗口：30 分钟。 */
-const OTHER_WINDOW_MS = 30 * 60 * 1000;
-/** R3 阈值：窗口内 15 分钟。 */
-const OTHER_LIMIT_MS = 15 * 60 * 1000;
+/** 判定窗口：30 分钟。 */
+const WATCH_WINDOW_MS = 30 * 60 * 1000;
+/** 阈值：窗口内前台累计 15 分钟。 */
+const WATCH_LIMIT_MS = 15 * 60 * 1000;
 
 /** 频控：同一应用两次提示最小间隔 15 分钟。 */
 const REPEAT_GAP_MS = 15 * 60 * 1000;
-// 频控：每日条数上限已于 2026-12-13 取消（Wujee001 定：不限量）。只留上面的冷却间隔，防同一轮连发。
+// 频控：每日条数上限已于 2026-12-13 取消（Wujee001 定：不限量）。只留冷却间隔，防同一轮连发。
 
 /** 「仍在用」闸：最近 15 分钟内该应用前台 ≥3 分钟才允许报。
- *  没有这道闸，R2 的日累计只增不减，会每 15 分钟响到当天结束，人早就不用了也叫。
- *  门槛取 3 分钟（2026-12-14 定）：窗长 15 分钟固定，停手约 12 分钟后窗内剩不到 3 分钟，自动静默；
- *  重新用够 3 分钟才会再叫。
+ *  窗口判定本身会随时间滑动，但仍要这道闸兜底：人停手后窗内残留的分钟数不会立刻归零，
+ *  不卡一下会多叫一次。门槛取 3 分钟（2026-12-14 定）：窗长 15 分钟固定，
+ *  停手约 12 分钟后窗内剩不到 3 分钟，自动静默；重新用够 3 分钟才会再叫。
  */
 const ACTIVE_WINDOW_MS = 15 * 60 * 1000;
 const ACTIVE_MIN_MS = 3 * 60 * 1000;
-
-/** 只窗口管、不进日总量：微信、豆包。 */
-const LOOSE_APPS = ['com.tencent.mm', 'com.larus.nova'];
-
-/** 走日上限：DeepSeek、抖音。 */
-const DAILY_CAP_APPS = ['com.deepseek.chat', 'com.ss.android.ugc.aweme'];
 
 /** 硬排除：系统壳与自身，一律不统计。
  *  2026-12-13 真机核对（pm list packages + 当日 ACTIVITY_RESUMED 计数）：桌面 522 次、
@@ -100,9 +86,9 @@ function labelOf(pkg) {
 }
 
 /**
- * 判一个包属于哪条线。
+ * 判一个包是要看的还是排掉的。现在没有名单分层，只有「排除 / 观测」两种。
  * @param {string} pkg - 包名
- * @returns {string} 'excluded' | 'loose'（R1）| 'daily'（R2）| 'other'（R3）
+ * @returns {string} 'excluded' | 'watch'
  */
 function classify(pkg) {
   const name = String(pkg || '');
@@ -112,13 +98,7 @@ function classify(pkg) {
   if (EXCLUDED_APPS.indexOf(name) >= 0) {
     return 'excluded';
   }
-  if (LOOSE_APPS.indexOf(name) >= 0) {
-    return 'loose';
-  }
-  if (DAILY_CAP_APPS.indexOf(name) >= 0) {
-    return 'daily';
-  }
-  return 'other';
+  return 'watch';
 }
 
 // ---------------------------------------------------------------------------
@@ -126,14 +106,13 @@ function classify(pkg) {
 // ---------------------------------------------------------------------------
 
 /**
- * 跑一遍三条线，返回本轮命中的列表。
+ * 跑一遍判定，返回本轮命中的列表。
  *
  * 入参 snapshot 由 watch 组装，至少含：
- *   apps: { [pkg]: { label, window45, window30, window15, todayMs } }
- * 返回每条 { pkg, label, kind: 'R1'|'R2'|'R3', windowMs, limitMs, usedMs, todayMs, recentMs, now }。
+ *   apps: { [pkg]: { label, window30, window15, todayMs } }
+ * 返回每条 { pkg, label, kind: 'W30', windowMs, limitMs, usedMs, todayMs, recentMs, now }。
  *
- * 三条线都先过「仍在用」闸：最近 15 分钟前台不足 3 分钟直接不报，
- * 这样日累计类规则不会在人停手以后继续叫。
+ * 先过「仍在用」闸：最近 15 分钟前台不足 3 分钟直接不报。
  *
  * @param {object} snapshot - 用量快照
  * @param {number} now - 当前时间戳
@@ -145,28 +124,28 @@ function verdict(snapshot, now) {
   const hits = [];
   Object.keys(apps).forEach(function (pkg) {
     const info = apps[pkg] || {};
-    const kind = classify(pkg);
-    if (kind === 'excluded') {
+    if (classify(pkg) === 'excluded') {
       return;
     }
-    const w45 = Number(info.window45) || 0;
     const w30 = Number(info.window30) || 0;
     const w15 = Number(info.window15) || 0;
-    const today = Number(info.todayMs) || 0;
     if (w15 < ACTIVE_MIN_MS) {
       return;
     }
-    if (kind === 'loose' && w45 >= LOOSE_LIMIT_MS) {
-      hits.push({ pkg: pkg, label: info.label || pkg, kind: 'R1', windowMs: LOOSE_WINDOW_MS, usedMs: w45, limitMs: LOOSE_LIMIT_MS, todayMs: today, recentMs: w15, now: at });
+    if (w30 < WATCH_LIMIT_MS) {
       return;
     }
-    if (kind === 'daily' && today >= DAILY_CAP_MS) {
-      hits.push({ pkg: pkg, label: info.label || pkg, kind: 'R2', windowMs: 0, usedMs: today, limitMs: DAILY_CAP_MS, todayMs: today, recentMs: w15, now: at });
-      return;
-    }
-    if (kind === 'other' && w30 >= OTHER_LIMIT_MS) {
-      hits.push({ pkg: pkg, label: info.label || pkg, kind: 'R3', windowMs: OTHER_WINDOW_MS, usedMs: w30, limitMs: OTHER_LIMIT_MS, todayMs: today, recentMs: w15, now: at });
-    }
+    hits.push({
+      pkg: pkg,
+      label: info.label || labelOf(pkg),
+      kind: 'W30',
+      windowMs: WATCH_WINDOW_MS,
+      usedMs: w30,
+      limitMs: WATCH_LIMIT_MS,
+      todayMs: Number(info.todayMs) || 0,
+      recentMs: w15,
+      now: at
+    });
   });
   return hits;
 }
@@ -196,11 +175,9 @@ function shouldRate(record, now) {
 // 导出
 // ---------------------------------------------------------------------------
 
-exports.LOOSE_APPS = LOOSE_APPS;
-exports.DAILY_CAP_APPS = DAILY_CAP_APPS;
 exports.EXCLUDED_APPS = EXCLUDED_APPS;
-exports.LOOSE_WINDOW_MS = LOOSE_WINDOW_MS;
-exports.OTHER_WINDOW_MS = OTHER_WINDOW_MS;
+exports.WATCH_WINDOW_MS = WATCH_WINDOW_MS;
+exports.WATCH_LIMIT_MS = WATCH_LIMIT_MS;
 exports.ACTIVE_WINDOW_MS = ACTIVE_WINDOW_MS;
 exports.classify = classify;
 exports.labelOf = labelOf;

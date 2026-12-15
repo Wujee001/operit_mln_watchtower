@@ -7,8 +7,8 @@
 // 只被 watch.js 调用；不读时间线、不算时长。
 //
 // 作者：      @Wujee001
-// 创建日期：  2026-12-13
-// 版本：      1.2.4
+// 创建日期：  2026-12-13（最近更新 2026-12-15）
+// 版本：      1.2.5
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -69,11 +69,9 @@ function buildMessage(hit, snapshot) {
   const label = String(h.label || h.pkg || '未知应用');
   const used = minOf(h.usedMs);
   const limit = minOf(h.limitMs);
-  const today = minOf(h.todayMs);
+  // 今日累计单独算，不用 minOf 的「最少 1」：日聚合偶尔取不到，写 0 比编一个 1 分钟诚实
+  const today = Math.max(0, Math.round((Number(h.todayMs) || 0) / 60000));
   const clock = clockOf(h.now || Date.now(), offset);
-  if (h.kind === 'R2') {
-    return '[观测] ' + label + ' 今日已 ' + today + ' 分钟（日上限 ' + limit + '），现在 ' + clock + '。锁不锁你定。';
-  }
   const windowMin = Math.round((Number(h.windowMs) || 0) / 60000);
   return '[观测] ' + label + ' ' + windowMin + ' 分钟内 ' + used + ' 分钟（门槛 ' + limit + '），今日 ' + today + ' 分钟，现在 ' + clock + '。锁不锁你定。';
 }

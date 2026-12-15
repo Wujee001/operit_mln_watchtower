@@ -6,8 +6,8 @@
 // 调工具须带子包前缀（watchtower:today_report），返回值可能是 { success, data } 信封或 JSON 文本。
 //
 // 作者：      @Wujee001
-// 创建日期：  2026-12-13
-// 版本：      1.2.4
+// 创建日期：  2026-12-13（最近更新 2026-12-15）
+// 版本：      1.2.5
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -22,17 +22,15 @@
 const LOG_LINES = 50;
 
 /**
- * 命中类型的说明：窗口长度和门槛都从工具返回的数据里取，不在面板里另抄一份数字，
- * 免得 rules.js 改了门槛、面板还挂旧文案。
+ * 命中类型的说明：窗口长度从工具返回的 windowMin 取，不在面板里另抄数字，
+ * 免得 rules.js 改了窗口、面板还挂旧文案。门槛由下一行单独显示，这里不重复。
  * @param {object} hit - list_hits 返回的一条
  * @returns {string} 说明文字
  */
 function kindText(hit) {
   const h = hit || {};
-  if (Number(h.windowMin) > 0) {
-    return h.windowMin + ' 分钟窗 ' + h.limitMin + ' 分钟';
-  }
-  return '今日累计 ' + h.limitMin + ' 分钟';
+  const windowMin = Number(h.windowMin);
+  return isFinite(windowMin) && windowMin > 0 ? windowMin + ' 分钟窗' : '窗口';
 }
 
 // ---------------------------------------------------------------------------
@@ -201,7 +199,7 @@ function Screen(ctx) {
               color: colorOf(colors, 'onSurface')
             }),
             UI.Text({
-              text: '  45 分钟窗口 ' + minText(app.window45Min) + ' / 30 分钟窗口 ' + minText(app.window30Min),
+              text: '  30 分钟窗口 ' + minText(app.window30Min),
               fontSize: 10,
               color: colorOf(colors, 'onSurfaceVariant')
             })

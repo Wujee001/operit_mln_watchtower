@@ -86,3 +86,22 @@
 - 修 `store.readSnapshot`：宿主 `Tools.Files.read` 返回带 `content` 的对象，原先 `String(read(...))` 得到 `[object Object]`，`JSON.parse` 必抛；改为字符串 / `content` / `output` 三态取文本（与 mln_discipline `pickText` 同口径）
 - 真机现象（1.2.3 包）：日志 `读快照失败（当天首轮属正常）：unexpected token: 'object'`；后果是冷却失效（抖音 R2 在 23:28–23:37 连发 5 次）、`take_pending` 永远看到空队列
 - 版本号 1.2.3 → 1.2.4：同版本号覆盖包时宿主不重新导入，实测换了文件重启仍是老代码，必须升版本
+
+## 1.2.5 — 2026-12-15
+
+口径收成一条：不再给 DeepSeek / 抖音单开日上限，也不再给微信 / 豆包放宽。
+
+- 判定统一为「任意应用 30 分钟窗口内前台累计 ≥15 分钟 → 提示」，命中 `kind` 由 `R1`/`R2`/`R3` 收成 `W30`
+- 废除 R2 日上限 90 分钟（`DAILY_CAP_APPS` / `DAILY_CAP_MS`）与 R1 微信豆包的 45/30（`LOOSE_APPS` / `LOOSE_WINDOW_MS` / `LOOSE_LIMIT_MS`）
+- `verdict` 不再按包分流，只留「仍在用闸 + 窗口阈值」两道；`classify` 简化成 `excluded` / `watch`
+- 快照与 `today_report` 去掉 `window45` / `window45Min` 字段，面板「今日账」只显示 30 分钟窗
+- `rules` 导出改为 `WATCH_WINDOW_MS` / `WATCH_LIMIT_MS`；`usage` 的默认名单改成写死的四个常用包 + 家机本体（仅探针用，tick 仍全收）
+- 通知文案去掉 R2 专属分支，统一一句话
+
+补记（同一版未装机时的收尾，2026-12-15）：
+
+- 修 `usage.buildIntervals` 的开区间收尾漏洞：原来只有 `ACTIVITY_PAUSED` / 灭屏 / 锁屏才关区间，别的包 `RESUMED` 不关上一个包，窗口会被 `closeAll(now)` 拉到当前、算成前台（实测 notepad `todayMin=3` 却 `window30Min=30`）。现改为「别的包 RESUMED 即收掉其它包的开区间」，沿用「宁可漏报、不误报」的补 0 口径
+- `manifest.json` 描述还写着「45 / 30 分钟窗口」，改为 30 分钟窗 + 窗内 15 分钟
+- 面板 `kindText` 死分支（「今日累计 X 分钟」）删除，且不再重复显示门槛（下一行已有）；命中行只标「30 分钟窗」
+- `report.buildMessage` 的今日累计不再套「最少 1 分钟」，取不到就写 0
+- 全部源文件与文档头注释的创建日期后补「最近更新」日期；`docs/state.md` 补更新时间行

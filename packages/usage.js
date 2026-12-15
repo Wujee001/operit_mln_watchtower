@@ -7,8 +7,8 @@
 // 只被 watch.js 调用；本模块不判定、不落盘。
 //
 // 作者：      @Wujee001
-// 创建日期：  2026-12-13
-// 版本：      1.2.4（2026-12-13 落两个取数口、区间聚合、usage_probe；时区统一由 logger 提供）
+// 创建日期：  2026-12-13（最近更新 2026-12-15）
+// 版本：      1.2.5（2026-12-13 落两个取数口、区间聚合、usage_probe；时区统一由 logger 提供）
 //
 // 许可证：MIT License, Copyright (c) 2026 Wujee001
 // ============================================================================
@@ -27,15 +27,19 @@ const logger = require('./logger');
 /** Operit 本体包名（家机）。 */
 const OPERIT_PKG = 'com.ai.assistance.operit';
 
-/** 默认观测名单：R1 两个 + R2 两个 + 家机本体。只在省略名单或探针时用；tick 传 * 全收。 */
-const DEFAULT_PKGS = rules.LOOSE_APPS
-  .concat(rules.DAILY_CAP_APPS)
-  .concat([OPERIT_PKG]);
+/** 默认名单：四个常用包 + 家机本体。只在省略名单或探针时用；tick 传 * 全收，判定对所有应用一视同仁。 */
+const DEFAULT_PKGS = [
+  'com.tencent.mm',
+  'com.larus.nova',
+  'com.deepseek.chat',
+  'com.ss.android.ugc.aweme',
+  OPERIT_PKG
+];
 
 /** 事件流只取这几类：前后台切换 + 亮灭屏 + 锁屏。 */
 const EVENT_TYPES = 'ACTIVITY_RESUMED|ACTIVITY_PAUSED|SCREEN_INTERACTIVE|SCREEN_NON_INTERACTIVE|KEYGUARD_SHOWN|KEYGUARD_HIDDEN';
 
-/** 事件取数的时间跨度：最长窗口（45 分钟）的两倍，给区间跨沿与 tick 间隔留余量。 */
+/** 事件取数的时间跨度：判定窗口（30 分钟）的三倍，给区间跨沿与 tick 间隔留余量。 */
 const EVENT_LOOKBACK_MIN = 90;
 
 /** 行数兜底：时间桶已把范围压到 90 分钟，这个上限只防极端密集一次吐太多。 */
@@ -353,7 +357,7 @@ function parseEvents(output, offset) {
  * 调用者: watch.tick、watch.today_report、usage_probe
  * 依赖: runShell + hourKeys + parseEvents
  * 失败表现: 命令失败返回 ok:false、events 空数组，由 watch 决定降级（不编造用量）。
- * 口径: 按小时桶取数（默认 90 分钟，覆盖 45 分钟窗的两倍），行数只做 2000 兜底；
+ * 口径: 按小时桶取数（默认 90 分钟，是 30 分钟窗的三倍），行数只做 2000 兜底；
  *       小时桶天然跨 0 点，凌晨的窗口不再缺前一天尾巴。
  *
  * @param {number} [minutes] - 回看多少分钟，默认 EVENT_LOOKBACK_MIN
@@ -400,8 +404,8 @@ async function screenAwake() {
 /**
  * 把事件数组拼成区间，返回每个包的前台区间列表。
  *
- * 拼法：RESUMED 开区间，遇到下一个 PAUSED / STOPPED / SCREEN_NON_INTERACTIVE / KEYGUARD_SHOWN 收区间。
- * 末条 RESUMED 若到现在仍未收，按 now 收。
+ * 拼法：RESUMED 开区间；遇到自己的 PAUSED / STOPPED、SCREEN_NON_INTERACTIVE、KEYGUARD_SHOWN，
+ * 或者别的包 RESUMED（前台换人），都收区间。末条 RESUMED 若到现在仍未收，按 now 收。
  *
  * 补 0 口径（已定）：事件被 tail 截掉头部时，只有「看到 RESUMED」才开区间；只看到 PAUSED 的包不回填，
  * 那截被截掉的一段直接算 0。宁可漏报，不误报。
@@ -434,6 +438,15 @@ function buildIntervals(events, now) {
     const type = String(item.type || '');
     const pkg = String(item.pkg || '');
     if (type === 'ACTIVITY_RESUMED' && pkg) {
+      // 别的包 RESUMED 就说明前台已经换人了：先把除它以外的开区间按此刻收掉。
+      // 单窗口手机上这本来就是事实；事件被 tail 截掉一段 PAUSED 时，靠这条兜住「上一个包一直开着」的虚高。
+      // 分屏等真的并行场景会略微少算——沿用既定口径：宁可漏报，不误报。
+      Object.keys(open).forEach(function (other) {
+        if (other !== pkg && ts > open[other]) {
+          (out[other] = out[other] || []).push({ start: open[other], end: ts });
+          delete open[other];
+        }
+      });
       if (open[pkg] === undefined) {
         open[pkg] = ts;
       }
@@ -505,7 +518,7 @@ function todayMs(pkg, dayStart, now, events) {
 // ---------------------------------------------------------------------------
 
 /**
- * 一次性探针：打印三条实测结论，给真机验用。
+ * 一次性探针：打印四项实测结论，给真机验用。
  *
  * 回报内容：
  *   1) 权限：appops get com.ai.assistance.operit GET_USAGE_STATS
